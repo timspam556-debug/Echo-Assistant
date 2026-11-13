@@ -1,0 +1,4 @@
+-r requirements-training.txt
+PySide6>=6.8
+opencv-python>=4.10
+pydicom>=3.0

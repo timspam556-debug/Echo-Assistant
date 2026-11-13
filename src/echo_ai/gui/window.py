@@ -1,0 +1,604 @@
+"""Echo AI desktop workbench. No training, no automatic clinical conclusions."""
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+import numpy as np
+from PySide6.QtCore import Qt, QTimer, QThread, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
+    QHBoxLayout, QPushButton, QFileDialog, QLabel, QComboBox, QSlider, QSpinBox,
+    QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog, QSplitter,
+    QPlainTextEdit, QScrollArea)
+from .media import Media, distance
+from .canvas import Canvas
+
+
+class PredictionJob(QThread):
+    result = Signal(object, object)
+    failed = Signal(str)
+    def __init__(self, path, segmenter, image, parent):
+        super().__init__(parent)
+        self.path, self.segmenter, self.image = path, segmenter, image.copy()
+
+    def run(self):
+        try:
+            from .inference import Segmenter
+            if self.segmenter is None or self.segmenter.path != str(Path(self.path).resolve()):
+                self.segmenter = Segmenter(self.path)
+            self.result.emit(self.segmenter.predict(self.image), self.segmenter)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
+class Window(QMainWindow):
+    def __init__(self, root):
+        super().__init__()
+        self.root = root
+        self.media = self.segmenter = self.job = None
+        self.index, self.states = 0, {}
+        self.dirty, self.busy = False, False
+        self.spacing = None
+        self.calibration = "unknown"
+        self.events = []
+        self.setWindowTitle("Echo AI · рабочая панель")
+        self.resize(1380, 900)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.canvas = Canvas()
+        self.canvas.changed.connect(self.edited)
+        self.build()
+        self.scan_models()
+        self.shortcuts = []
+        for key, callback in (("Left", lambda: self.move(-1)), ("Right", lambda: self.move(1)),
+                              ("Space", self.play), ("Ctrl+Z", self.canvas.undo),
+                              ("Ctrl+S", self.export)):
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(callback)
+            self.shortcuts.append(shortcut)
+
+    def button(self, text, callback, layout):
+        b = QPushButton(text)
+        b.clicked.connect(callback)
+        layout.addWidget(b)
+        return b
+
+    def build(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        main = QVBoxLayout(central)
+        top = QHBoxLayout()
+        self.open_button = self.button("Открыть файл", self.open_file, top)
+        self.button("Открыть работу…", self.load_session, top)
+        self.models = QComboBox()
+        self.models.setMinimumWidth(260)
+        top.addWidget(self.models, 1)
+        self.button("Добавить модель .pt", self.add_model, top)
+        self.predict_button = self.button("Обработать кадр", self.predict, top)
+        self.button("Сохранить работу…", self.export, top)
+        main.addLayout(top)
+        self.file_info = QLabel("Сначала откройте файл. Исходные данные не изменяются.")
+        self.file_info.setWordWrap(True)
+        main.addWidget(self.file_info)
+        splitter = QSplitter()
+        splitter.addWidget(self.canvas)
+        side = QWidget()
+        sidebar = QVBoxLayout(side)
+        tools = QGroupBox("Разметка и измерения")
+        form = QFormLayout(tools)
+        self.tools = QComboBox()
+        self.tools.addItems(["Просмотр", "Кисть", "Ластик", "Полигон", "Расстояние", "Метка"])
+        self.tools.currentTextChanged.connect(self.set_tool)
+        form.addRow("Инструмент", self.tools)
+        self.classes = QComboBox()
+        self.classes.addItems(["Класс 1 · зелёный", "Класс 2 · жёлтый", "Класс 3 · синий", "Класс 4 · розовый"])
+        self.classes.currentIndexChanged.connect(lambda n: setattr(self.canvas, "label", n+1))
+        form.addRow("Класс", self.classes)
+        self.brush = QSpinBox()
+        self.brush.setRange(1, 100)
+        self.brush.setValue(8)
+        self.brush.valueChanged.connect(lambda n: setattr(self.canvas, "radius", n))
+        form.addRow("Радиус кисти, px", self.brush)
+        opacity = QSlider(Qt.Orientation.Horizontal)
+        opacity.setRange(0, 100)
+        opacity.setValue(40)
+        opacity.valueChanged.connect(self.set_alpha)
+        form.addRow("Маска", opacity)
+        self.phase = QComboBox()
+        self.phase.addItems(["Не задана", "ED · конец диастолы", "ES · конец систолы"])
+        self.phase.currentTextChanged.connect(self.set_phase)
+        form.addRow("Фаза (вручную)", self.phase)
+        self.view = QComboBox()
+        self.view.addItems(["Не задана", "2CH", "4CH", "Другая"])
+        self.view.currentTextChanged.connect(self.set_view)
+        form.addRow("Проекция (вручную)", self.view)
+        controls = QHBoxLayout()
+        self.button("Отменить правку", self.canvas.undo, controls)
+        self.button("Вписать", self.canvas.fit, controls)
+        form.addRow(controls)
+        clear = QPushButton("Очистить разметку кадра")
+        clear.clicked.connect(self.clear_frame)
+        form.addRow(clear)
+        sidebar.addWidget(tools)
+        scale_box = QGroupBox("Масштаб исходного изображения")
+        scale_form = QFormLayout(scale_box)
+        self.sx, self.sy = QDoubleSpinBox(), QDoubleSpinBox()
+        for widget in (self.sx, self.sy):
+            widget.setDecimals(6)
+            widget.setRange(.000001, 1000)
+            widget.setValue(1)
+        scale_form.addRow("X, мм/пиксель", self.sx)
+        scale_form.addRow("Y, мм/пиксель", self.sy)
+        b = QPushButton("Применить ко всему файлу")
+        b.clicked.connect(self.apply_scale)
+        scale_form.addRow(b)
+        b = QPushButton("По последнему отрезку…")
+        b.clicked.connect(self.calibrate)
+        scale_form.addRow(b)
+        b = QPushButton("Сбросить → пиксели")
+        b.clicked.connect(self.reset_scale)
+        scale_form.addRow(b)
+        self.scale_info = QLabel("Без калибровки: px и px²")
+        self.scale_info.setWordWrap(True)
+        scale_form.addRow(self.scale_info)
+        sidebar.addWidget(scale_box)
+        self.metrics = QPlainTextEdit()
+        self.metrics.setReadOnly(True)
+        self.metrics.setMinimumHeight(140)
+        sidebar.addWidget(self.metrics)
+        hint = QLabel("Колесо — увеличение; средняя кнопка — перемещение.\n"
+                      "Полигон: точки левой кнопкой; Enter или правая — залить; Esc — отменить.\n"
+                      "Расстояние: две точки. Метка: точка и подпись.\n"
+                      "Классы 1–4 не имеют подтверждённых анатомических названий.\n"
+                      "Площади и расстояния — геометрия, не клиническое заключение.")
+        hint.setWordWrap(True)
+        sidebar.addWidget(hint)
+        sidebar.addStretch()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(side)
+        scroll.setMinimumWidth(340)
+        splitter.addWidget(scroll)
+        splitter.setStretchFactor(0, 1)
+        main.addWidget(splitter, 1)
+        playback = QHBoxLayout()
+        self.button("◀ Кадр", lambda: self.move(-1), playback)
+        self.play_button = self.button("▶ Пуск", self.play, playback)
+        self.button("Кадр ▶", lambda: self.move(1), playback)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, 0)
+        self.slider.valueChanged.connect(self.seek)
+        playback.addWidget(self.slider, 1)
+        self.frame_number = QSpinBox()
+        self.frame_number.setRange(0, 0)
+        self.frame_number.valueChanged.connect(self.seek)
+        playback.addWidget(self.frame_number)
+        self.position = QLabel("Кадр —")
+        playback.addWidget(self.position)
+        main.addLayout(playback)
+        interval = QHBoxLayout()
+        self.start, self.end = QSpinBox(), QSpinBox()
+        for widget in (self.start, self.end):
+            widget.setRange(0, 0)
+            widget.valueChanged.connect(self.range_changed)
+        interval.addWidget(QLabel("Диапазон, включительно (кадры с 0):"))
+        interval.addWidget(self.start)
+        self.button("Начало здесь", lambda: self.start.setValue(self.index), interval)
+        interval.addWidget(self.end)
+        self.button("Конец здесь", lambda: self.end.setValue(self.index), interval)
+        self.button("Весь файл", self.full_range, interval)
+        self.button("Отобрать кадр", self.select_frame, interval)
+        interval.addWidget(QLabel("Скорость просмотра, кадров/с:"))
+        self.fps = QDoubleSpinBox()
+        self.fps.setRange(1, 120)
+        self.fps.setValue(25)
+        self.fps.valueChanged.connect(lambda v: self.timer.setInterval(max(1, round(1000/v))))
+        interval.addWidget(self.fps)
+        main.addLayout(interval)
+        self.statusBar().showMessage("CPU · максимум 2 потока для модели · запуск только по кнопке")
+
+    def log(self, action, **details):
+        self.events.append({"time_utc": datetime.now(timezone.utc).isoformat(),
+                            "action": action, "frame": self.index, **details})
+
+    def scan_models(self):
+        for folder in ("runs", "runs_multiclass", "runs_overfit", "model"):
+            for p in sorted((self.root/folder).rglob("*.pt")):
+                self.models.addItem(str(p.relative_to(self.root)), str(p))
+
+    def add_model(self):
+        name, _ = QFileDialog.getOpenFileName(self, "Выберите доверенный checkpoint U-Net", str(self.root), "PyTorch (*.pt *.pth)")
+        if name:
+            self.models.addItem(Path(name).name, name)
+            self.models.setCurrentIndex(self.models.count()-1)
+
+    def error(self, message):
+        self.pause()
+        QMessageBox.warning(self, "Echo AI", str(message))
+
+    def may_discard(self):
+        if not self.dirty:
+            return True
+        choice = QMessageBox.question(self, "Несохранённые изменения", "Сохранить работу перед продолжением?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel)
+        if choice == QMessageBox.StandardButton.Save:
+            return self.export()
+        return choice == QMessageBox.StandardButton.Discard
+
+    def open_file(self, path_override=None, axis_override=None):
+        if self.busy or not self.may_discard():
+            return
+        self.pause()
+        if isinstance(path_override, str):
+            name = path_override
+        else:
+            name, _ = QFileDialog.getOpenFileName(self, "Открыть исследование", str(self.root),
+                "Поддерживаемые (*.mp4 *.avi *.mov *.mkv *.webm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.nii *.nii.gz *.npz *.dcm *.dicom)")
+        if not name:
+            return
+        axis = 2
+        if axis_override is not None:
+            axis = int(axis_override)
+        elif name.lower().endswith((".nii", ".nii.gz")):
+            axis, ok = QInputDialog.getInt(self, "Ось кадров NIfTI", "Ось последовательности: CAMUS/CardiacUDC обычно 2.\nЭто не автоматическое определение времени; 3D объём тоже имеет три оси.", 2, 0, 2)
+            if not ok:
+                return
+        candidate = None
+        try:
+            candidate = Media(name, axis)
+            frame = candidate.frame(0)
+        except Exception as exc:
+            if candidate:
+                candidate.close()
+            self.error(exc)
+            return
+        if self.media:
+            self.media.close()
+        self.media = candidate
+        self.states, self.events, self.index = {}, [], 0
+        self.spacing = candidate.spacing
+        self.calibration = "imported" if self.spacing else "unknown"
+        if self.spacing:
+            self.sx.setValue(self.spacing[0]); self.sy.setValue(self.spacing[1])
+        self.canvas.spacing = self.spacing
+        for widget in (self.slider, self.frame_number, self.start, self.end):
+            widget.blockSignals(True)
+            widget.setRange(0, candidate.count-1)
+            widget.setValue(candidate.count-1 if widget is self.end else 0)
+            widget.blockSignals(False)
+        self.fps.setValue(candidate.fps if candidate.fps else 25)
+        state = self.empty_state(frame)
+        if candidate.mask is not None:
+            state["mask"] = candidate.mask.copy()
+            for key in ("lines", "markers", "phase", "view", "model", "edited"):
+                if key in candidate.metadata:
+                    state[key] = candidate.metadata[key]
+            self.states[0] = state
+        self.canvas.fit()
+        self.canvas.set_frame(frame, state)
+        self.log("open", source=str(candidate.path), nifti_axis=axis)
+        self.dirty = False
+        self.file_info.setText(f"{candidate.path.name} · {candidate.count} кадров\n{candidate.note}")
+        self.refresh()
+        return True
+
+    def load_session(self):
+        if self.busy:
+            return
+        self.pause()
+        name, _ = QFileDialog.getOpenFileName(self, "Открыть session.json", str(self.root), "Работа Echo AI (*.json)")
+        if not name:
+            return
+        try:
+            path = Path(name)
+            report = json.loads(path.read_text(encoding="utf-8"))
+            if report.get("schema_version") != 1:
+                raise ValueError("Неизвестная версия работы")
+            source = Path(report["source"])
+            if not source.is_file():
+                raise ValueError(f"Исходный файл не найден: {source}. Можно отдельно открыть сохранённые NPZ.")
+            stat = source.stat()
+            if report.get("source_signature") != [stat.st_size, stat.st_mtime_ns]:
+                raise ValueError("Исходный файл изменён. Автоматическое восстановление отменено; сохранённые NPZ можно открыть отдельно.")
+            states = {}
+            for row in report["frames"]:
+                sample = (path.parent/row["file"]).resolve()
+                if not sample.is_relative_to(path.parent.resolve()):
+                    raise ValueError("Путь кадра за пределами папки работы")
+                with np.load(sample, allow_pickle=False) as data:
+                    mask = data["mask"].copy()
+                    if mask.ndim != 2 or not np.isin(mask, range(5)).all():
+                        raise ValueError("Некорректная маска в работе")
+                    metadata = json.loads(str(data["metadata_json"].item()))
+                    state = {key: metadata[key] for key in ("lines", "markers", "phase", "view", "model", "edited")}
+                    state["mask"] = mask.astype(np.uint8)
+                    states[int(row["frame_index"])] = state
+            spacing = report.get("spacing_mm")
+            if spacing is not None and (len(spacing) != 2 or not all(np.isfinite(v) and v > 0 for v in spacing)):
+                raise ValueError("Некорректная калибровка")
+            if not self.open_file(str(source), report.get("nifti_axis", 2)):
+                return
+            for index, state in states.items():
+                if not 0 <= index < self.media.count or state["mask"].shape != self.media.frame(index).shape[:2]:
+                    raise ValueError("Размеры сохранённых масок не совпадают с исходником")
+            self.states = states
+            self.spacing = self.canvas.spacing = tuple(spacing) if spacing else None
+            self.calibration = report.get("calibration", "unknown")
+            if self.spacing:
+                self.sx.setValue(self.spacing[0]); self.sy.setValue(self.spacing[1])
+            self.events = report.get("events", [])
+            start, end = report["range_inclusive"]
+            if not 0 <= start <= end < self.media.count:
+                raise ValueError("Некорректный диапазон")
+            self.start.setValue(start)
+            self.end.setValue(end)
+            self.fps.setValue(report.get("playback_fps", 25))
+            self.seek(start)
+            self.dirty = False
+            self.log("restore_session", session=str(path))
+        except Exception as exc:
+            self.error(exc)
+
+    def select_frame(self):
+        if self.media and not self.busy:
+            self.pause()
+            self.edited()
+            self.statusBar().showMessage(f"Кадр {self.index} отобран; будет включён в сохранённую работу")
+
+    def empty_state(self, image):
+        return {"mask": np.zeros(image.shape[:2], np.uint8), "lines": [], "markers": [],
+                "phase": "Не задана", "view": "Не задана", "model": None, "edited": False}
+
+    def edited(self):
+        if self.media:
+            self.states[self.index] = self.canvas.state
+            self.dirty = True
+            self.log("annotation_changed")
+            self.refresh()
+
+    def refresh(self):
+        if not self.media:
+            return
+        for widget in (self.slider, self.frame_number):
+            widget.blockSignals(True)
+            widget.setValue(self.index)
+            widget.blockSignals(False)
+        for widget, key in ((self.phase, "phase"), (self.view, "view")):
+            widget.blockSignals(True)
+            widget.setCurrentText(self.canvas.state[key])
+            widget.blockSignals(False)
+        stamp = f" · ≈{self.index/self.media.fps:.2f} с" if self.media.fps else " · время неизвестно"
+        self.position.setText(f"{self.index} / {self.media.count-1}{stamp}")
+        self.scale_info.setText(f"X={self.spacing[0]:.6g}, Y={self.spacing[1]:.6g} мм/px" if self.spacing else "Без калибровки: px и px²")
+        unit = "мм" if self.spacing else "px"
+        result = [f"Отрезок {i+1}: {distance(line, self.spacing):.2f} {unit}" for i, line in enumerate(self.canvas.state["lines"])]
+        factor = self.spacing[0]*self.spacing[1] if self.spacing else 1
+        for k in range(1, 5):
+            area = int((self.canvas.state["mask"] == k).sum())
+            if area:
+                result.append(f"Площадь класса {k}: {area*factor:.2f} {unit}²")
+        info = self.canvas.state.get("model")
+        if info:
+            result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
+            if info.get("diagnostic_only"):
+                result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
+        self.metrics.setPlainText("\n".join(result) or "Выберите инструмент или запустите сегментацию")
+        self.canvas.update()
+
+    def seek(self, value):
+        if not self.media or self.busy:
+            return
+        value = max(self.start.value(), min(self.end.value(), value))
+        try:
+            frame = self.media.frame(value)
+            self.index = value
+            self.canvas.set_frame(frame, self.states.get(value) or self.empty_state(frame))
+            self.refresh()
+        except Exception as exc:
+            self.error(exc)
+
+    def move(self, delta):
+        self.pause()
+        self.seek(self.index+delta)
+
+    def pause(self):
+        self.timer.stop()
+        self.play_button.setText("▶ Пуск")
+
+    def play(self):
+        if not self.media or self.busy:
+            return
+        if self.timer.isActive():
+            self.pause()
+            return
+        self.tools.setCurrentText("Просмотр")
+        if self.index >= self.end.value():
+            self.seek(self.start.value())
+        self.timer.start(max(1, round(1000/self.fps.value())))
+        self.play_button.setText("⏸ Пауза")
+
+    def tick(self):
+        if self.index >= self.end.value():
+            self.pause()
+        else:
+            self.seek(self.index+1)
+
+    def range_changed(self):
+        self.pause()
+        if self.start.value() > self.end.value():
+            other = self.end if self.sender() is self.start else self.start
+            other.blockSignals(True)
+            other.setValue(self.start.value() if other is self.end else self.end.value())
+            other.blockSignals(False)
+        if self.media:
+            self.dirty = True
+            self.seek(self.index)
+
+    def full_range(self):
+        if self.media and not self.busy:
+            self.start.setValue(0)
+            self.end.setValue(self.media.count-1)
+
+    def set_tool(self, name):
+        self.pause()
+        self.canvas.tool = name
+        self.canvas.pending = []
+        self.canvas.update()
+
+    def set_alpha(self, value):
+        self.canvas.alpha = value/100
+        self.canvas.update()
+
+    def set_phase(self, text):
+        if self.media and not self.busy:
+            self.pause()
+            self.canvas.snapshot()
+            self.canvas.state["phase"] = text
+            self.edited()
+
+    def set_view(self, text):
+        if self.media and not self.busy:
+            self.pause()
+            self.canvas.snapshot()
+            self.canvas.state["view"] = text
+            self.edited()
+
+    def apply_scale(self):
+        if not self.media:
+            return
+        self.pause()
+        self.spacing = (self.sx.value(), self.sy.value())
+        self.canvas.spacing = self.spacing
+        self.calibration = "manual_xy"
+        self.dirty = True
+        self.log("calibration", spacing_mm=self.spacing)
+        self.refresh()
+
+    def reset_scale(self):
+        if not self.media:
+            return
+        self.spacing = self.canvas.spacing = None
+        self.calibration = "unknown"
+        self.dirty = True
+        self.log("calibration_reset")
+        self.refresh()
+
+    def calibrate(self):
+        if not self.media or not self.canvas.state["lines"]:
+            self.error("Сначала инструментом «Расстояние» отметьте известный отрезок")
+            return
+        pixels = distance(self.canvas.state["lines"][-1])
+        if pixels < 1:
+            self.error("Для калибровки нужен отрезок длиннее одного пикселя")
+            return
+        mm, ok = QInputDialog.getDouble(self, "Калибровка по отрезку", "Длина отрезка, мм. Метод предполагает одинаковый масштаб X и Y.\nЕсли это неверно, задайте X и Y отдельно. Применяется ко всему файлу.", 10, .001, 10000, 3)
+        if ok:
+            self.sx.setValue(mm/pixels); self.sy.setValue(mm/pixels)
+            self.apply_scale()
+            self.calibration = "manual_segment_isotropic"
+
+    def clear_frame(self):
+        if self.media and not self.busy and QMessageBox.question(self, "Очистить", "Удалить маску, отрезки и метки этого кадра?") == QMessageBox.StandardButton.Yes:
+            self.pause()
+            self.canvas.snapshot()
+            self.canvas.state.update(self.empty_state(self.canvas.image))
+            self.edited()
+
+    def predict(self):
+        if not self.media or self.busy:
+            return
+        path = self.models.currentData()
+        if not path:
+            self.error("Добавьте checkpoint модели проекта (.pt)")
+            return
+        self.pause()
+        if np.any(self.canvas.state["mask"]):
+            answer = QMessageBox.question(self, "Заменить маску", "Предсказание заменит текущую маску. Продолжить? Правку можно отменить.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.busy = True
+        for widget in (self.canvas, self.open_button, self.predict_button, self.slider, self.frame_number,
+                       self.start, self.end, self.phase, self.view):
+            widget.setEnabled(False)
+        self.statusBar().showMessage("Загрузка / сегментация в отдельном потоке…")
+        self.job = PredictionJob(path, self.segmenter, self.canvas.image, self)
+        self.job.result.connect(self.predicted)
+        self.job.failed.connect(self.error)
+        self.job.finished.connect(self.prediction_finished)
+        self.job.start()
+
+    def predicted(self, mask, segmenter):
+        self.segmenter = segmenter
+        self.canvas.snapshot()
+        self.canvas.state["mask"] = mask
+        self.canvas.state["model"] = segmenter.info.copy()
+        self.canvas.state["edited"] = False
+        self.log("segmentation", model=segmenter.info)
+        self.edited()
+
+    def prediction_finished(self):
+        self.busy = False
+        for widget in (self.canvas, self.open_button, self.predict_button, self.slider, self.frame_number,
+                       self.start, self.end, self.phase, self.view):
+            widget.setEnabled(True)
+        self.statusBar().showMessage("Готово · результат требует проверки врачом")
+        self.job.deleteLater()
+        self.job = None
+
+    def export(self):
+        if not self.media or self.busy:
+            return False
+        self.pause()
+        base = QFileDialog.getExistingDirectory(self, "Куда сохранить работу")
+        if not base:
+            return False
+        out = Path(base)/("echo_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
+        try:
+            out.mkdir(exist_ok=False)
+            self.states[self.index] = self.canvas.state
+            frames = []
+            for index, state in sorted(self.states.items()):
+                metadata = {k: v for k, v in state.items() if k != "mask"}
+                metadata.update(source=str(self.media.path), frame_index=index,
+                                spacing_mm=self.spacing, calibration=self.calibration,
+                                timestamp_seconds=index/self.media.fps if self.media.fps else None)
+                name = f"frame_{index:06d}.npz"
+                np.savez_compressed(out/name, image=self.media.frame(index), mask=state["mask"],
+                                    metadata_json=np.array(json.dumps(metadata, ensure_ascii=False)))
+                frames.append({"file": name, **metadata})
+            report = {"schema_version": 1, "source": str(self.media.path),
+                "source_signature": [self.media.path.stat().st_size, self.media.path.stat().st_mtime_ns],
+                "nifti_axis": getattr(self.media, "axis", 2),
+                "range_inclusive": [self.start.value(), self.end.value()],
+                "source_fps": self.media.fps, "playback_fps": self.fps.value(),
+                "spacing_mm": self.spacing, "calibration": self.calibration,
+                "frames": frames, "events": self.events,
+                "note": "Сохранены посещённые с правками/предсказаниями кадры и текущий кадр. Диапазон — ссылки на исходное видео; видео не копируется. Нет автоматического обезличивания."}
+            (out/"session.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.dirty = False
+            self.statusBar().showMessage(f"Сохранено: {out}")
+            QMessageBox.information(self, "Сохранено", f"{len(frames)} кадров и session.json\n{out}\nNPZ можно снова открыть в панели. Исходное видео сохраните отдельно.")
+            return True
+        except Exception as exc:
+            self.error(f"Экспорт не завершён; неполная папка оставлена: {out}\n{exc}")
+            return False
+
+    def closeEvent(self, event):
+        if self.busy:
+            self.statusBar().showMessage("Дождитесь завершения сегментации перед закрытием")
+            event.ignore()
+        elif not self.may_discard():
+            event.ignore()
+        else:
+            self.pause()
+            if self.media:
+                self.media.close()
+            event.accept()
+
+
+def run(root):
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setStyle("Fusion")
+    window = Window(root)
+    window.show()
+    sys.exit(app.exec())
