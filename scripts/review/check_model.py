@@ -1,13 +1,13 @@
-"""Запустите этот файл в IDE или командой python check_model.py."""
+"""Запустите этот файл в IDE или командой python scripts/review/check_model.py."""
 import argparse
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 # Эти настройки можно менять прямо в IDE.
-CHECKPOINT = None  # None: best.pt из последней папки runs.
+CHECKPOINT = None  # None: best.pt из последней папки outputs/training/binary.
 DATA = None  # None: путь из сохранённых параметров обучения.
 SPLIT = "validation"
 START_INDEX = 0
@@ -38,9 +38,9 @@ def main():
     torch.set_num_threads(2)
     checkpoint = args.checkpoint
     if checkpoint is None:
-        candidates = sorted((ROOT / "runs").glob("*/best.pt"))
+        candidates = sorted((ROOT / "outputs/training/binary").glob("*/best.pt"))
         if not candidates:
-            parser.error("Не найден best.pt в runs; укажите --checkpoint")
+            parser.error("Не найден best.pt в outputs/training/binary; укажите --checkpoint")
         checkpoint = candidates[-1]
     if not checkpoint.is_file():
         parser.error(f"Файл весов не найден: {checkpoint}")

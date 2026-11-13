@@ -1,9 +1,11 @@
 """Просмотр предсказаний четырёхклассовой U-Net. Запускайте этот файл в IDE."""
 import argparse
 from pathlib import Path
+import sys
 
-ROOT = Path(__file__).resolve().parent
-CHECKPOINT = None  # None: best.pt из последнего запуска runs_multiclass.
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts" / "training"))
+CHECKPOINT = None  # None: best.pt из последнего запуска outputs/training/multiclass.
 
 
 def main():
@@ -29,9 +31,9 @@ def main():
     torch.set_num_threads(2)
     checkpoint = args.checkpoint
     if checkpoint is None:
-        choices = sorted((ROOT / "runs_multiclass").glob("*/best.pt"))
+        choices = sorted((ROOT / "outputs/training/multiclass").glob("*/best.pt"))
         if not choices:
-            parser.error("Не найден best.pt в runs_multiclass")
+            parser.error("Не найден best.pt в outputs/training/multiclass")
         checkpoint = choices[-1]
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     cfg = saved["config"]

@@ -19,7 +19,7 @@ def main():
     p.add_argument("--threads",type=int,default=2)
     p.add_argument("--background-weight",type=float,default=.1)
     p.add_argument("--data",type=Path,default=Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed")
-    p.add_argument("--checkpoint",type=Path,default=ROOT/"runs"/"20261111_150756_356095"/"best.pt")
+    p.add_argument("--checkpoint",type=Path,required=True, help="Явный путь к бинарному checkpoint")
     args=p.parse_args()
     if min(args.steps,args.frames,args.threads)<1 or args.image_size<16 or args.lr<=0:
         p.error("Некорректные параметры")
@@ -44,7 +44,7 @@ def main():
     assert set(result.missing_keys)=={"out.weight","out.bias"} and not result.unexpected_keys
     criterion=ForegroundSegmentationLoss(args.background_weight)
     optimizer=torch.optim.Adam(model.parameters(),lr=args.lr)
-    run=ROOT/"runs_overfit"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run=ROOT/"outputs/training/overfit"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run.mkdir(parents=True)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     config.update(out_channels=5,base_channels=base,seed=42,diagnostic_only=True,

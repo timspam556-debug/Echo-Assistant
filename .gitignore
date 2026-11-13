@@ -3,3 +3,9 @@ __pycache__/
 /runs/
 /runs_multiclass/
 /runs_overfit/
+
+# Generated outputs, local checkpoints and legacy binaries
+/outputs/
+/models/*
+!/models/README.md
+/artifacts/

@@ -31,6 +31,7 @@ class Media:
         self.count, self.fps = 1, 0.0
         self.spacing = None
         self.mask = None
+        self.reference_mask = None
         self.metadata = {}
         self.note = "Масштаб неизвестен"
         suffix = self.path.suffix.lower()
@@ -55,6 +56,12 @@ class Media:
                     if m.shape != self.array.shape[:2] or not np.isin(m, range(5)).all():
                         raise ValueError("Маска NPZ должна иметь размер кадра и классы 0..4")
                     self.mask = m.astype(np.uint8)
+                if "reference_mask" in data:
+                    ref = data["reference_mask"]
+                    if ref.shape != self.array.shape[:2] or not np.isin(ref, [0, 1]).all():
+                        raise ValueError("Некорректная эталонная маска NPZ")
+                    self.reference_mask = ref.astype(np.uint8)
+                    self.reference_mask.setflags(write=False)
                 if "metadata_json" in data:
                     self.metadata = json.loads(str(data["metadata_json"].item()))
                     spacing = self.metadata.get("spacing_mm")

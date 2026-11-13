@@ -1,4 +1,4 @@
-"""Подготовка CardiacUDC. Запуск из IDE: python prepare_cardiacudc.py."""
+"""Подготовка CardiacUDC. Запуск из IDE: python scripts/data/prepare_cardiacudc.py."""
 import argparse
 import csv
 import gzip

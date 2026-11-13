@@ -57,7 +57,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
     parser.add_argument("--output", type=Path,
-                        default=Path(__file__).resolve().parents[2] / "runs")
+                        default=Path(__file__).resolve().parents[2] / "outputs" / "training" / "binary")
     parser.add_argument("--check-data", action="store_true",
                         help="Проверить все train/val пары без обучения")
     args = parser.parse_args()

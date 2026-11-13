@@ -1,17 +1,19 @@
+> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `C:\Users\username\Echo Ai\dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
+
 # Обучение Echo AI на CAMUS
 
 В PowerShell:
 
 ```powershell
 cd C:\Users\username\Echo-Assistant
-python -m pip install -r requirements-training.txt
-python train.py --check-data
-python train.py --epochs 30 --batch-size 4
+python -m pip install -r requirements/training.txt
+python scripts/training/train.py --check-data
+python scripts/training/train.py --epochs 30 --batch-size 4
 ```
 
 По умолчанию данные читаются из `C:\Users\<пользователь>\Echo Ai\dataset\CAMUS_public`.
 Также поддерживается исходный ZIP без распаковки. Данные открываются только для чтения.
-Другой путь: `python train.py --data "D:\data\CAMUS_public.zip"`.
+Другой путь: `python scripts/training/train.py --data "D:\data\CAMUS_public.zip"`.
 
 Используются только кадры ED/ES обеих проекций и маска полости желудочка (метка 1).
 Официальные списки: 400 пациентов / 1600 пар для обучения;
@@ -30,7 +32,7 @@ CUDA выбирается автоматически, если доступна 
 При нехватке памяти уменьшите `--batch-size` до 2 или 1.
 Windows: по умолчанию `--workers 0`; можно отдельно попробовать `--workers 2`.
 
-Каждый запуск создаёт новую папку `runs/<дата_время>/`:
+Каждый запуск создаёт новую папку `outputs/training/binary/<дата_время>/`:
 - `best.pt`: модель с лучшим средним Dice по кадрам валидации;
 - `last.pt`: модель после последней завершённой эпохи;
 - `history.csv`: loss и Dice обучения и валидации;
@@ -44,32 +46,32 @@ CAMUS: соблюдайте LICENSE_TERMS.md и MANDATORY_CITATION.md из ис�
 
 ## Просмотр предсказаний
 
-Запустите `check_model.py` из IDE или `python check_model.py`.
-Выбирается best.pt из последней папки runs, используются параметры сохранённого
+Запустите `scripts/review/check_model.py` из IDE или `python scripts/review/check_model.py`.
+Выбирается best.pt из последней папки outputs/training/binary, используются параметры сохранённого
 обучения. По умолчанию показывается validation; обучение не выполняется.
 Кнопки Назад/Далее и стрелки переключают кадры. Если IDE показывает статичный
 график, запустите файл в терминале, чтобы получить отдельное интерактивное окно.
 
-`python check_model.py --index 12` — начать с указанного кадра (индексация с 0).
+`python scripts/review/check_model.py --index 12` — начать с указанного кадра (индексация с 0).
 
-`python check_model.py --checkpoint "runs/20261111_150756_356095/best.pt"`
+`python scripts/review/check_model.py --checkpoint "C:/Users/username/Echo Ai/dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt"`
 — выбрать конкретные веса. `--split testing` открывает тестовую выборку.
 
-`python check_model.py --no-show --save runs/preview.png` — сохранить картинку.
+`python scripts/review/check_model.py --no-show --save outputs/training/binary/preview.png` — сохранить картинку.
 Изображения показываются после той же подготовки, что использовалась при обучении.
 Dice указан для отдельного кадра, а не всей выборки.
 
 ## Дообучение на вручную проверенном CardiacUDC
 
 ```powershell
-python train_cardiacudc.py --check-data
-python train_cardiacudc.py --epochs 5 --batch-size 4
+python scripts/training/train_cardiacudc.py --checkpoint "ПОЛНЫЙ_ПУТЬ_К_БИНАРНЫМ_ВЕСАМ.pt" --check-data
+python scripts/training/train_cardiacudc.py --checkpoint "ПОЛНЫЙ_ПУТЬ_К_БИНАРНЫМ_ВЕСАМ.pt" --epochs 5 --batch-size 4
 ```
 
 Используются cardiacUDC_reviewed/training.csv (164 кадра) и validation.csv
 (40 кадров), только оценки good. Проверяются хеши файлов и отсутствие
 пересечения ID пациентов. ID основаны на именах файлов Site_G_100.
-Исходные веса: runs/20261111_150756_356095/best.pt. Переносятся все блоки,
+Исторические исходные веса (больше не выбираются автоматически): C:/Users/username/Echo Ai/dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt. Переносятся все блоки,
 кроме последней свёртки. Новый выход имеет 5 каналов (0 — фон, 1–4 — исходные
 номера классов CardiacUDC). Анатомические названия классов ещё не подтверждены.
 CrossEntropyLoss получает целочисленную маску; предсказания выбираются argmax.
@@ -77,7 +79,7 @@ Adam: шаг основных блоков 0.0001, нового слоя 0.001. 
 
 Каждый запуск начинает НОВОЕ дообучение от бинарных весов CAMUS; продолжение
 прерванного многоклассового запуска пока не реализовано.
-Результаты: runs_multiclass/<время>/best.pt, last.pt, history.csv,
+Результаты: outputs/training/multiclass/<время>/best.pt, last.pt, history.csv,
 config.json и selection.json. Старые бинарные веса не перезаписываются.
 Лучшая модель выбирается по среднему Dice четырёх классов без фона.
 Dice каждого класса суммирует пересечение и площади по всей выборке:
@@ -88,23 +90,23 @@ Dice каждого класса суммирует пересечение и п
 обновления весов и записи checkpoint. --threads меняет число потоков CPU,
 --image-size — размер входа (по умолчанию 256), --checkpoint — бинарные веса
 для переноса. Для итоговой оценки потребуется независимая тестовая выборка.
-check_model.py по-прежнему предназначен для бинарной модели CAMUS;
+scripts/review/check_model.py по-прежнему предназначен для бинарной модели CAMUS;
 многоклассовые предсказания потребуют отдельной поддержки просмотрщика.
 
 ## Просмотр многоклассовых предсказаний
 
-Запустите `check_cardiacudc_model.py` в IDE или `python check_cardiacudc_model.py`.
-Автоматически открывается best.pt последнего runs_multiclass; по умолчанию validation.
+Запустите `scripts/review/check_cardiacudc_model.py` в IDE или `python scripts/review/check_cardiacudc_model.py`.
+Автоматически открывается best.pt последнего outputs/training/multiclass; по умолчанию validation.
 Кнопки и стрелки переключают кадры, radio — training/validation.
 Показаны вход, правильная маска, предсказание и ошибки классов. Dice дан по кадру,
 а площади включают весь вход модели с добавленным фоном.
 `--checkpoint` задаёт другие многоклассовые веса, `--data` — папку reviewed.
-`--no-show --save runs_multiclass/preview.png` сохраняет картинку без окна.
+`--no-show --save outputs/training/multiclass/preview.png` сохраняет картинку без окна.
 Обучение и изменение весов не выполняются.
 
 ## Обновление ошибки и малый диагностический тест
 
-В train_cardiacudc.py теперь используется:
+В scripts/training/train_cardiacudc.py теперь используется:
 0.5 * взвешенная CrossEntropy + 0.5 * soft Dice Loss четырёх классов без фона.
 Вес целевого фонового пикселя в CrossEntropy — 0.1, остальных — 1.0.
 Аргумент --background-weight меняет этот вес. CrossEntropy нормализуется
@@ -113,7 +115,7 @@ check_model.py по-прежнему предназначен для бинар�
 увеличивает площадь предсказания и штрафуется. Ошибка разных версий несопоставима.
 
 ```powershell
-python test_overfit_cardiacudc.py --steps 120
+python scripts/training/test_overfit_cardiacudc.py --checkpoint "ПОЛНЫЙ_ПУТЬ_К_БИНАРНЫМ_ВЕСАМ.pt" --steps 120
 ```
 
 Выбираются 8 кадров разных ID пациентов ТОЛЬКО из training.csv, seed=42.
@@ -121,6 +123,6 @@ python test_overfit_cardiacudc.py --steps 120
 Начало — исходная бинарная модель CAMUS; выходной слой новый.
 Данные загружаются в память. После каждых 20 шагов измеряется Dice на этих же
 8 кадрах: это тест запоминания, НЕ валидация и НЕ доказательство обобщения.
-Результаты сохраняются отдельно в runs_overfit; выборка и настройки записаны.
+Результаты сохраняются отдельно в outputs/training/overfit; выборка и настройки записаны.
 Новый запуск начинает тест заново. Для 256px используйте --image-size 256,
 это существенно увеличивает вычисления. Полное обучение автоматически не запускается.

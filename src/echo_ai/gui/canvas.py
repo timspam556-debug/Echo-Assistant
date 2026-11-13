@@ -17,6 +17,8 @@ class Canvas(QWidget):
         self.setMinimumSize(480, 360)
         self.setMouseTracking(True)
         self.image = self.state = None
+        self.reference = None
+        self.overlay_mode = "Рабочая маска"
         self.tool, self.label, self.radius = "Просмотр", 1, 8
         self.alpha, self.spacing = .4, None
         self.zoom, self.pan = 1., QPointF()
@@ -72,8 +74,18 @@ class Canvas(QWidget):
         rgb = display_rgb(self.image).copy()
         mask = self.state["mask"]
         for k in range(1, 5):
-            select = mask == k
+            select = (mask == k) & (self.overlay_mode in ("Рабочая маска", "Сравнение"))
             rgb[select] = ((1-self.alpha)*rgb[select]+self.alpha*np.array(COLORS[k])).astype(np.uint8)
+        if self.reference is not None and self.overlay_mode in ("Эталон EchoNet", "Сравнение"):
+            if self.overlay_mode == "Эталон EchoNet":
+                select = self.reference.astype(bool)
+            else:
+                contours, _ = cv2.findContours(self.reference.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                edge = np.zeros(self.reference.shape, np.uint8)
+                cv2.drawContours(edge, contours, -1, 1, 1)
+                select = edge.astype(bool)
+            alpha = self.alpha if self.overlay_mode == "Эталон EchoNet" else 1.0
+            rgb[select] = ((1-alpha)*rgb[select]+alpha*np.array([0, 230, 255])).astype(np.uint8)
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format.Format_RGB888).copy()
         scale, origin = self.transform()
         p.drawImage(QRectF(origin.x(), origin.y(), rgb.shape[1]*scale, rgb.shape[0]*scale), qimg)

@@ -14,7 +14,7 @@ import torch
 from torch.nn import functional as F
 from torch.utils.data import Dataset, DataLoader
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from echo_ai.models import UNet
 from echo_ai.losses import ForegroundSegmentationLoss
@@ -99,7 +99,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed")
     parser.add_argument("--checkpoint", type=Path,
-        default=ROOT/"runs"/"20261111_150756_356095"/"best.pt")
+        required=True, help="Путь к бинарному checkpoint для явного переноса весов")
     parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=4)
     parser.add_argument("--image-size", type=int, default=256)
@@ -157,7 +157,7 @@ def main():
     train_loader=DataLoader(train,batch_size=args.batch_size,shuffle=True,num_workers=0,
                             generator=torch.Generator().manual_seed(42))
     val_loader=DataLoader(val,batch_size=args.batch_size,shuffle=False,num_workers=0)
-    run=ROOT/"runs_multiclass"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    run=ROOT/"outputs/training/multiclass"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run.mkdir(parents=True,exist_ok=False)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
     config.update(loss="0.5 weighted CE + 0.5 foreground soft Dice", out_channels=5,base_channels=base,device=device,seed=42,

@@ -1,10 +1,12 @@
+> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `C:\Users\username\Echo Ai\dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
+
 # Подготовка CardiacUDC
 
-Запустите `prepare_cardiacudc.py` в IDE или из PowerShell:
+Запустите `scripts/data/prepare_cardiacudc.py` в IDE или из PowerShell:
 
 ```powershell
 cd C:\Users\username\Echo-Assistant
-python prepare_cardiacudc.py
+python scripts/data/prepare_cardiacudc.py
 ```
 
 По умолчанию источник — `C:\Users\<пользователь>\Echo Ai\dataset\cardiacUDC`,
@@ -17,7 +19,7 @@ python prepare_cardiacudc.py
 Пробный запуск:
 
 ```powershell
-python prepare_cardiacudc.py --limit-sequences 2 --output runs/cardiacudc_trial
+python scripts/data/prepare_cardiacudc.py --limit-sequences 2 --output outputs/training/binary/cardiacudc_trial
 ```
 
 Результаты:
@@ -52,7 +54,7 @@ unannotated и не сохраняются как обучающие пары. �
 НЕ создаётся: split=unassigned, patient_id пуст. Перед обучением нужно установить
 идентичности пациентов и возможные пересечения между группами, подтвердить
 значения меток, просмотреть разметку и создать отдельные train/val/test списки.
-Текущий train.py для CAMUS ещё не читает этот формат.
+Текущий scripts/training/train.py для CAMUS ещё не читает этот формат.
 
 report.complete означает завершение выбранного объёма без ошибок;
 partial_run=true указывает на использование лимита последовательностей.
@@ -61,20 +63,20 @@ partial_run=true указывает на использование лимита
 
 ## Просмотр подготовленных кадров
 
-Запустите `view_cardiacudc.py` из IDE или `python view_cardiacudc.py`.
+Запустите `scripts/review/view_cardiacudc.py` из IDE или `python scripts/review/view_cardiacudc.py`.
 Окно показывает УЗИ, маску и наложение разметки. Стрелки и кнопки переключают
 кадры; доступны случайный кадр, выбор samples/review/all и непрозрачность.
 Классы обозначены номерами, анатомическое соответствие ещё не подтверждено.
-`python view_cardiacudc.py --group review` открывает подозрительные маски.
+`python scripts/review/view_cardiacudc.py --group review` открывает подозрительные маски.
 Если IDE выводит статичную картинку, запускайте файл в терминале.
 `--data` задаёт другую папку с manifest.csv, `--index` — начальный индекс с 0.
-`--no-show --save runs/preview.png` сохраняет изображение без открытия окна.
+`--no-show --save outputs/training/binary/preview.png` сохраняет изображение без открытия окна.
 
 ## Заливка замкнутых контуров
 
 ```powershell
-python fill_cardiacudc.py
-python view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group review
+python scripts/data/fill_cardiacudc.py
+python scripts/review/view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group review
 ```
 
 Скрипт читает уже подготовленную папку cardiacUDC_prepared и создаёт новую
@@ -99,7 +101,7 @@ cardiacUDC_filled. Повторная обработка архива не тр�
 
 ## Ручной отбор начального набора
 
-В view_cardiacudc.py: Хороший [G], Плохой [B], Сбросить [U], Неоценённый [N].
+В scripts/review/view_cardiacudc.py: Хороший [G], Плохой [B], Сбросить [U], Неоценённый [N].
 Клавиши работают в английской раскладке. Оценка применяется к текущей паре
 изображение + маска и сразу сохраняется в quality_reviews.csv выбранной папки.
 После отметки кадр остаётся на экране; N переходит к следующему неоценённому.
@@ -107,7 +109,7 @@ cardiacUDC_filled. Повторная обработка архива не тр�
 В окне отображаются текущая оценка и общие счётчики.
 
 Для исправленных масок запускайте:
-python view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group all
+python scripts/review/view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group all
 
 Оценки prepared и filled хранятся отдельно: правильность маски одной версии
 не подтверждает другую. Исходные NPZ и manifest.csv не изменяются.

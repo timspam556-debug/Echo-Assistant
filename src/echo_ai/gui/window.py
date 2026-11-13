@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QPlainTextEdit, QScrollArea)
 from .media import Media, distance
 from .canvas import Canvas
+from .echonet import load_tracings
 
 
 class PredictionJob(QThread):
@@ -41,6 +42,8 @@ class Window(QMainWindow):
         self.spacing = None
         self.calibration = "unknown"
         self.events = []
+        self.references = {}
+        self.reference_source = None
         self.setWindowTitle("Echo AI · рабочая панель")
         self.resize(1380, 900)
         self.timer = QTimer(self)
@@ -120,6 +123,32 @@ class Window(QMainWindow):
         clear.clicked.connect(self.clear_frame)
         form.addRow(clear)
         sidebar.addWidget(tools)
+        reference_box = QGroupBox("Эталон EchoNet · левый желудочек")
+        reference_form = QFormLayout(reference_box)
+        self.overlay = QComboBox()
+        self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок"])
+        self.overlay.currentTextChanged.connect(self.set_overlay)
+        reference_form.addRow("Отображение", self.overlay)
+        self.reference_info = QLabel("Эталон не загружен")
+        self.reference_info.setWordWrap(True)
+        reference_form.addRow(self.reference_info)
+        ref_buttons = QHBoxLayout()
+        self.reference_prev = self.button("◀ Эталон", lambda: self.reference_jump(-1), ref_buttons)
+        self.reference_next = self.button("Эталон ▶", lambda: self.reference_jump(1), ref_buttons)
+        reference_form.addRow(ref_buttons)
+        load_reference = QPushButton("Выбрать VolumeTracings.csv…")
+        load_reference.clicked.connect(self.attach_reference)
+        reference_form.addRow(load_reference)
+        self.reference_class = QComboBox()
+        self.reference_class.addItem("Авто: только бинарная модель", None)
+        for k in range(1, 5):
+            self.reference_class.addItem(f"Сравнивать класс {k} с ЛЖ", k)
+        self.reference_class.currentIndexChanged.connect(lambda _: self.refresh())
+        reference_form.addRow("Класс для Dice", self.reference_class)
+        legend = QLabel("Голубой — эталон ЛЖ (только чтение). В сравнении — голубой контур поверх рабочей маски. Кисть меняет только рабочую маску.")
+        legend.setWordWrap(True)
+        reference_form.addRow(legend)
+        sidebar.addWidget(reference_box)
         scale_box = QGroupBox("Масштаб исходного изображения")
         scale_form = QFormLayout(scale_box)
         self.sx, self.sy = QDoubleSpinBox(), QDoubleSpinBox()
@@ -202,7 +231,7 @@ class Window(QMainWindow):
                             "action": action, "frame": self.index, **details})
 
     def scan_models(self):
-        for folder in ("runs", "runs_multiclass", "runs_overfit", "model"):
+        for folder in ("models", "outputs/training/binary", "outputs/training/multiclass"):
             for p in sorted((self.root/folder).rglob("*.pt")):
                 self.models.addItem(str(p.relative_to(self.root)), str(p))
 
@@ -255,6 +284,12 @@ class Window(QMainWindow):
         if self.media:
             self.media.close()
         self.media = candidate
+        self.references = {}
+        self.reference_source = None
+        self.canvas.reference = None
+        self.reference_class.blockSignals(True)
+        self.reference_class.setCurrentIndex(0)
+        self.reference_class.blockSignals(False)
         self.states, self.events, self.index = {}, [], 0
         self.spacing = candidate.spacing
         self.calibration = "imported" if self.spacing else "unknown"
@@ -276,10 +311,21 @@ class Window(QMainWindow):
             self.states[0] = state
         self.canvas.fit()
         self.canvas.set_frame(frame, state)
+        try:
+            if candidate.path.suffix.lower() == ".avi":
+                self.references, self.reference_source = load_tracings(candidate.path, frame.shape[:2], candidate.count)
+            elif candidate.reference_mask is not None:
+                self.references = {0: candidate.reference_mask}
+                self.reference_source = candidate.metadata.get("reference_source", "NPZ")
+        except Exception as exc:
+            self.error(f"Видео открыто, но эталон не загружен: {exc}")
+        self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.log("open", source=str(candidate.path), nifti_axis=axis)
         self.dirty = False
         self.file_info.setText(f"{candidate.path.name} · {candidate.count} кадров\n{candidate.note}")
         self.refresh()
+        if self.references:
+            self.seek(min(self.references))
         return True
 
     def load_session(self):
@@ -301,6 +347,7 @@ class Window(QMainWindow):
             if report.get("source_signature") != [stat.st_size, stat.st_mtime_ns]:
                 raise ValueError("Исходный файл изменён. Автоматическое восстановление отменено; сохранённые NPZ можно открыть отдельно.")
             states = {}
+            restored_references = {}
             for row in report["frames"]:
                 sample = (path.parent/row["file"]).resolve()
                 if not sample.is_relative_to(path.parent.resolve()):
@@ -312,7 +359,15 @@ class Window(QMainWindow):
                     metadata = json.loads(str(data["metadata_json"].item()))
                     state = {key: metadata[key] for key in ("lines", "markers", "phase", "view", "model", "edited")}
                     state["mask"] = mask.astype(np.uint8)
-                    states[int(row["frame_index"])] = state
+                    index = int(row["frame_index"])
+                    states[index] = state
+                    if "reference_mask" in data:
+                        ref = data["reference_mask"].copy()
+                        if ref.shape != mask.shape or not np.isin(ref, [0, 1]).all():
+                            raise ValueError("Некорректная эталонная маска")
+                        ref = ref.astype(np.uint8)
+                        ref.setflags(write=False)
+                        restored_references[index] = ref
             spacing = report.get("spacing_mm")
             if spacing is not None and (len(spacing) != 2 or not all(np.isfinite(v) and v > 0 for v in spacing)):
                 raise ValueError("Некорректная калибровка")
@@ -322,6 +377,17 @@ class Window(QMainWindow):
                 if not 0 <= index < self.media.count or state["mask"].shape != self.media.frame(index).shape[:2]:
                     raise ValueError("Размеры сохранённых масок не совпадают с исходником")
             self.states = states
+            source = report.get("reference_source")
+            if source and Path(source).is_file() and self.media.path.suffix.lower() == ".avi":
+                self.references, self.reference_source = load_tracings(self.media.path, self.canvas.image.shape[:2], self.media.count, source)
+            self.references.update(restored_references)
+            if restored_references:
+                self.reference_source = source or "Сохранённая работа"
+            label = report.get("reference_class")
+            self.reference_class.blockSignals(True)
+            self.reference_class.setCurrentIndex(max(0, self.reference_class.findData(label)))
+            self.reference_class.blockSignals(False)
+            self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
             self.spacing = self.canvas.spacing = tuple(spacing) if spacing else None
             self.calibration = report.get("calibration", "unknown")
             if self.spacing:
@@ -338,6 +404,50 @@ class Window(QMainWindow):
             self.log("restore_session", session=str(path))
         except Exception as exc:
             self.error(exc)
+
+    def set_overlay(self, mode):
+        if mode in ("Эталон EchoNet", "Без масок") and self.tools.currentText() in ("Кисть", "Ластик", "Полигон"):
+            self.tools.setCurrentText("Просмотр")
+        self.canvas.overlay_mode = mode
+        self.canvas.update()
+
+    def attach_reference(self):
+        if not self.media or self.busy:
+            return
+        if self.media.path.suffix.lower() != ".avi":
+            self.error("Выберите исходное AVI EchoNet с неизменённым именем")
+            return
+        self.pause()
+        name, _ = QFileDialog.getOpenFileName(self, "Разметка EchoNet", str(self.media.path.parent), "CSV (*.csv)")
+        if not name:
+            return
+        try:
+            refs, source = load_tracings(self.media.path, self.canvas.image.shape[:2], self.media.count, name)
+            if not refs:
+                raise ValueError("В CSV нет разметки для имени этого видео")
+            self.references, self.reference_source = refs, source
+            self.overlay.setCurrentText("Сравнение")
+            self.dirty = True
+            self.log("attach_reference", source=source)
+            self.reference_jump(1)
+        except Exception as exc:
+            self.error(exc)
+
+    def reference_jump(self, direction):
+        if not self.media or self.busy or not self.references:
+            return
+        self.pause()
+        indices = sorted(self.references)
+        if direction > 0:
+            target = next((i for i in indices if i > self.index), indices[0])
+        else:
+            target = next((i for i in reversed(indices) if i < self.index), indices[-1])
+        # Expand selection explicitly so navigation never silently clamps to an unlabelled frame.
+        if target < self.start.value():
+            self.start.setValue(target)
+        if target > self.end.value():
+            self.end.setValue(target)
+        self.seek(target)
 
     def select_frame(self):
         if self.media and not self.busy:
@@ -370,6 +480,14 @@ class Window(QMainWindow):
         stamp = f" · ≈{self.index/self.media.fps:.2f} с" if self.media.fps else " · время неизвестно"
         self.position.setText(f"{self.index} / {self.media.count-1}{stamp}")
         self.scale_info.setText(f"X={self.spacing[0]:.6g}, Y={self.spacing[1]:.6g} мм/px" if self.spacing else "Без калибровки: px и px²")
+        reference = self.references.get(self.index)
+        self.canvas.reference = reference
+        self.reference_prev.setEnabled(bool(self.references) and not self.busy)
+        self.reference_next.setEnabled(bool(self.references) and not self.busy)
+        if reference is not None:
+            self.reference_info.setText(f"Эталон ЛЖ: кадр {self.index}. Размечены: {', '.join(map(str, sorted(self.references)))}")
+        else:
+            self.reference_info.setText("Эталонной разметки этого кадра нет" if self.reference_source else "Эталон не загружен")
         unit = "мм" if self.spacing else "px"
         result = [f"Отрезок {i+1}: {distance(line, self.spacing):.2f} {unit}" for i, line in enumerate(self.canvas.state["lines"])]
         factor = self.spacing[0]*self.spacing[1] if self.spacing else 1
@@ -382,6 +500,20 @@ class Window(QMainWindow):
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
+        if reference is not None:
+            result.append(f"Эталон ЛЖ: {int(reference.sum())*factor:.2f} {unit}²")
+            label = self.reference_class.currentData()
+            if label is None and info and info.get("outputs") == 1:
+                label = 1
+            if info and label is not None:
+                pred = self.canvas.state["mask"] == label
+                truth = reference.astype(bool)
+                denominator = int(pred.sum()+truth.sum())
+                dice = 2*int((pred & truth).sum())/denominator if denominator else 1.0
+                kind = "рабочая маска с правками" if self.canvas.state.get("edited") else "предсказание"
+                result.append(f"Dice ЛЖ / класс {label} ({kind}): {dice:.4f}")
+            elif info:
+                result.append("Для Dice выберите, какой класс модели соответствует ЛЖ; остальные камеры не размечены.")
         self.metrics.setPlainText("\n".join(result) or "Выберите инструмент или запустите сегментацию")
         self.canvas.update()
 
@@ -442,6 +574,8 @@ class Window(QMainWindow):
     def set_tool(self, name):
         self.pause()
         self.canvas.tool = name
+        if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок"):
+            self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.canvas.pending = []
         self.canvas.update()
 
@@ -533,6 +667,7 @@ class Window(QMainWindow):
         self.canvas.state["mask"] = mask
         self.canvas.state["model"] = segmenter.info.copy()
         self.canvas.state["edited"] = False
+        self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.log("segmentation", model=segmenter.info)
         self.edited()
 
@@ -544,6 +679,7 @@ class Window(QMainWindow):
         self.statusBar().showMessage("Готово · результат требует проверки врачом")
         self.job.deleteLater()
         self.job = None
+        self.refresh()
 
     def export(self):
         if not self.media or self.busy:
@@ -562,13 +698,20 @@ class Window(QMainWindow):
                 metadata.update(source=str(self.media.path), frame_index=index,
                                 spacing_mm=self.spacing, calibration=self.calibration,
                                 timestamp_seconds=index/self.media.fps if self.media.fps else None)
+                reference_data = {}
+                if index in self.references:
+                    reference_data["reference_mask"] = self.references[index]
+                    metadata["reference_source"] = self.reference_source
+                    metadata["reference_structure"] = "LV cavity"
                 name = f"frame_{index:06d}.npz"
                 np.savez_compressed(out/name, image=self.media.frame(index), mask=state["mask"],
-                                    metadata_json=np.array(json.dumps(metadata, ensure_ascii=False)))
+                                    metadata_json=np.array(json.dumps(metadata, ensure_ascii=False)), **reference_data)
                 frames.append({"file": name, **metadata})
             report = {"schema_version": 1, "source": str(self.media.path),
                 "source_signature": [self.media.path.stat().st_size, self.media.path.stat().st_mtime_ns],
                 "nifti_axis": getattr(self.media, "axis", 2),
+                "reference_source": self.reference_source,
+                "reference_class": self.reference_class.currentData(),
                 "range_inclusive": [self.start.value(), self.end.value()],
                 "source_fps": self.media.fps, "playback_fps": self.fps.value(),
                 "spacing_mm": self.spacing, "calibration": self.calibration,
