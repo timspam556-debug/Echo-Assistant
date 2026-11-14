@@ -18,6 +18,7 @@ class Canvas(QWidget):
         self.setMouseTracking(True)
         self.image = self.state = None
         self.reference = None
+        self.probability = None
         self.overlay_mode = "Рабочая маска"
         self.tool, self.label, self.radius = "Просмотр", 1, 8
         self.alpha, self.spacing = .4, None
@@ -72,6 +73,13 @@ class Canvas(QWidget):
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Откройте видео, последовательность или снимок")
             return
         rgb = display_rgb(self.image).copy()
+        if self.overlay_mode == "Вероятность ЛЖ" and self.probability is not None:
+            # Fixed 0..1 colour scale, never normalised to this frame's extrema.
+            values = np.clip(self.probability, 0., 1.)
+            stops = [0., 1/3, 2/3, 1.]
+            colors = np.array([[0, 0, 255], [0, 255, 255], [255, 255, 0], [255, 0, 0]])
+            heat = np.stack([np.interp(values, stops, colors[:, k]) for k in range(3)], axis=-1)
+            rgb = np.ascontiguousarray(((1-self.alpha)*rgb+self.alpha*heat).astype(np.uint8))
         mask = self.state["mask"]
         for k in range(1, 5):
             select = (mask == k) & (self.overlay_mode in ("Рабочая маска", "Сравнение"))

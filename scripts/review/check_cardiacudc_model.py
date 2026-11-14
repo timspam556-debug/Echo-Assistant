@@ -10,6 +10,7 @@ CHECKPOINT = None  # None: best.pt из последнего запуска outp
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--labels-only", action="store_true", help="Исходная разметка без модели")
     parser.add_argument("--checkpoint", type=Path, default=CHECKPOINT)
     parser.add_argument("--data", type=Path)
     parser.add_argument("--split", choices=["training", "validation"], default="validation")
@@ -30,36 +31,40 @@ def main():
 
     torch.set_num_threads(2)
     checkpoint = args.checkpoint
-    if checkpoint is None:
+    if args.labels_only:
+        checkpoint = None
+    if checkpoint is None and not args.labels_only:
         choices = sorted((ROOT / "outputs/training/multiclass").glob("*/best.pt"))
-        if not choices:
-            parser.error("Не найден best.pt в outputs/training/multiclass")
-        checkpoint = choices[-1]
-    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    cfg = saved["config"]
-    if cfg.get("out_channels") != 5:
-        parser.error("Нужны веса модели с пятью выходными каналами")
-    model = UNet(out_channels=5, base_channels=cfg["base_channels"])
-    model.load_state_dict(saved["model_state_dict"])
-    model.eval()
+        checkpoint = choices[-1] if choices else None
+    model = None
+    cfg = {"data": str(Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed"), "image_size": 256}
+    saved = {}
+    if checkpoint is not None:
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        cfg = saved["config"]
+        if cfg.get("out_channels") != 5:
+            parser.error("Нужны веса модели с пятью выходными каналами")
+        model = UNet(out_channels=5, base_channels=cfg["base_channels"])
+        model.load_state_dict(saved["model_state_dict"])
+        model.eval()
     data = args.data or Path(cfg["data"])
     datasets = {split: ReviewedDataset(data, split, cfg["image_size"])
                 for split in ("training", "validation")}
     if not 0 <= args.index < len(datasets[args.split]):
         parser.error("Некорректный индекс кадра")
-    training_label = (f"диагностический шаг {saved['step']}" if saved.get("diagnostic_only") else f"эпоха {saved['epoch']}")
+    training_label = "Исходная разметка, без модели" if model is None else (f"диагностический шаг {saved['step']}" if saved.get("diagnostic_only") else f"эпоха {saved['epoch']}")
     print(f"Weights: {checkpoint}; {training_label}", flush=True)
     print("Inference only. No training or weight updates.", flush=True)
     colors = ["black", "#36c96b", "#ffb52e", "#398aff", "#ef60ba"]
     cmap = ListedColormap(colors)
     norm = BoundaryNorm(np.arange(-.5, 5.5), 5)
     state = {"split": args.split, "index": args.index, "alpha": .55, "result": None}
-    fig, axes = plt.subplots(1, 4, figsize=(16, 7))
+    fig, axes = plt.subplots(1, 2 if model is None else 4, figsize=(12, 7) if model is None else (16, 7))
     fig.subplots_adjust(left=.02, right=.98, top=.78, bottom=.35, wspace=.07)
     fig.legend(handles=[Patch(color=colors[k], label=f"Класс {k}") for k in range(1, 5)],
                loc="lower center", bbox_to_anchor=(.58,.265), ncol=4)
     metrics = fig.text(.58,.25,"",ha="center",va="top",fontsize=10)
-    fig.text(.58,.165,"Красный справа — любой неверный класс. Названия камер пока не подтверждены.",
+    fig.text(.58,.165,"Разметка датасета: зелёный — класс 1; жёлтый — 2; синий — 3; розовый — 4.",
              ha="center",fontsize=9)
 
     def render():
@@ -67,35 +72,42 @@ def main():
         for ax, title in zip(axes, ["УЗИ (вход модели)", "Правильная маска", "Предсказание", "Ошибки"]):
             ax.clear(); ax.axis("off"); ax.set_title(title)
             ax.imshow(gray,cmap="gray",vmin=0,vmax=1)
-        for ax, mask in ((axes[1],truth),(axes[2],pred)):
+        overlays = [(axes[1], truth)] if pred is None else [(axes[1],truth),(axes[2],pred)]
+        for ax, mask in overlays:
             ax.imshow(np.ma.masked_where(mask==0,mask),cmap=cmap,norm=norm,
                       alpha=state["alpha"],interpolation="nearest")
-        error = np.zeros((*truth.shape,4))
-        error[truth!=pred] = (1,.1,.1,.65)
-        axes[3].imshow(error,interpolation="nearest")
+        if pred is not None:
+            error = np.zeros((*truth.shape,4))
+            error[truth!=pred] = (1,.1,.1,.65)
+            axes[3].imshow(error,interpolation="nearest")
         fig.canvas.draw_idle()
 
     def draw():
         ds = datasets[state["split"]]
         image, target = ds[state["index"]]
-        with torch.inference_mode():
-            logits = model(image[None])
-            if not torch.isfinite(logits).all():
-                raise ValueError("Предсказание содержит NaN/Inf")
-            prediction = logits.argmax(1)[0].numpy()
+        prediction = None
+        if model is not None:
+            with torch.inference_mode():
+                logits = model(image[None])
+                if not torch.isfinite(logits).all():
+                    raise ValueError("Предсказание содержит NaN/Inf")
+                prediction = logits.argmax(1)[0].numpy()
         truth = target.numpy()
         state["result"] = image[0].numpy(), truth, prediction
-        dice=[]
-        for k in range(1,5):
-            a,b=prediction==k,truth==k
-            denominator=int(a.sum()+b.sum())
-            value=f"{2*(a & b).sum()/denominator:.3f}" if denominator else "нет в обеих"
-            dice.append(f"{k}: {value}")
-        coverage=" | ".join(f"{k}: {100*np.mean(prediction==k):.1f}%" for k in range(5))
-        metrics.set_text("Dice кадра: " + " | ".join(dice) + "\nПлощадь предсказания (0 = фон): " + coverage)
+        if prediction is None:
+            metrics.set_text("Показана исходная разметка. Предсказание и Dice не вычисляются.")
+        else:
+            dice=[]
+            for k in range(1,5):
+                a,b=prediction==k,truth==k
+                denominator=int(a.sum()+b.sum())
+                value=f"{2*(a & b).sum()/denominator:.3f}" if denominator else "нет в обеих"
+                dice.append(f"{k}: {value}")
+            coverage=" | ".join(f"{k}: {100*np.mean(prediction==k):.1f}%" for k in range(5))
+            metrics.set_text("Dice кадра: " + " | ".join(dice) + "\nПлощадь предсказания (0 = фон): " + coverage)
         row=ds.rows[state["index"]]
         fig.suptitle(f"{row['source_image'].removeprefix('cardiacUDC_dataset/')} — кадр {row['frame_index']}\n"
-                     f"{state['split']}: {state['index']+1}/{len(ds)} | {training_label} | {checkpoint.name}",fontsize=12)
+                     f"{state['split']}: {state['index']+1}/{len(ds)} | {training_label} | {checkpoint.name if checkpoint else 'веса не нужны'}",fontsize=12)
         render()
 
     def move(delta):

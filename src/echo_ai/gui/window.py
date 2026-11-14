@@ -4,12 +4,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 import numpy as np
+import cv2
 from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QPushButton, QFileDialog, QLabel, QComboBox, QSlider, QSpinBox,
     QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog, QSplitter,
-    QPlainTextEdit, QScrollArea)
+    QPlainTextEdit, QScrollArea, QCheckBox)
 from .media import Media, distance
 from .canvas import Canvas
 from .echonet import load_tracings
@@ -27,7 +28,7 @@ class PredictionJob(QThread):
             from .inference import Segmenter
             if self.segmenter is None or self.segmenter.path != str(Path(self.path).resolve()):
                 self.segmenter = Segmenter(self.path)
-            self.result.emit(self.segmenter.predict(self.image), self.segmenter)
+            self.result.emit(self.segmenter.predict(self.image, return_probabilities=True), self.segmenter)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -38,6 +39,7 @@ class Window(QMainWindow):
         self.root = root
         self.media = self.segmenter = self.job = None
         self.index, self.states = 0, {}
+        self.probabilities = {}
         self.dirty, self.busy = False, False
         self.spacing = None
         self.calibration = "unknown"
@@ -107,6 +109,30 @@ class Window(QMainWindow):
         opacity.setValue(40)
         opacity.valueChanged.connect(self.set_alpha)
         form.addRow("Маска", opacity)
+        self.threshold = QDoubleSpinBox()
+        self.threshold.setDecimals(2)
+        self.threshold.setRange(.01, .99)
+        self.threshold.setSingleStep(.01)
+        self.threshold.setValue(.5)
+        self.threshold.setEnabled(False)
+        self.threshold.valueChanged.connect(self.change_threshold)
+        form.addRow("Порог ЛЖ", self.threshold)
+        self.threshold_slider = QSlider(Qt.Orientation.Horizontal)
+        self.threshold_slider.setRange(1, 99)
+        self.threshold_slider.setValue(50)
+        self.threshold_slider.setEnabled(False)
+        self.threshold_slider.valueChanged.connect(lambda v: self.threshold.setValue(v/100))
+        form.addRow(self.threshold_slider)
+        self.threshold_hint = QLabel("Для изменения порога обработайте кадр бинарной моделью.")
+        self.threshold_hint.setWordWrap(True)
+        form.addRow(self.threshold_hint)
+        self.largest_region = QCheckBox("Оставить крупнейшую область")
+        self.largest_region.setEnabled(False)
+        self.largest_region.toggled.connect(self.change_component_filter)
+        form.addRow(self.largest_region)
+        self.component_hint = QLabel("Фильтр только для бинарного предсказания; обучение не меняется.")
+        self.component_hint.setWordWrap(True)
+        form.addRow(self.component_hint)
         self.phase = QComboBox()
         self.phase.addItems(["Не задана", "ED · конец диастолы", "ES · конец систолы"])
         self.phase.currentTextChanged.connect(self.set_phase)
@@ -123,12 +149,21 @@ class Window(QMainWindow):
         clear.clicked.connect(self.clear_frame)
         form.addRow(clear)
         sidebar.addWidget(tools)
-        reference_box = QGroupBox("Эталон EchoNet · левый желудочек")
+        reference_box = QGroupBox("Отображение и эталон ЛЖ")
         reference_form = QFormLayout(reference_box)
         self.overlay = QComboBox()
-        self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок"])
+        self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок", "Вероятность ЛЖ"])
         self.overlay.currentTextChanged.connect(self.set_overlay)
         reference_form.addRow("Отображение", self.overlay)
+        self.heat_scale = QLabel("0                 0,5                 1")
+        self.heat_scale.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.heat_scale.setStyleSheet("QLabel { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0000ff, stop:0.333333 #00ffff, stop:0.666667 #ffff00, stop:1 #ff0000); color: white; font-weight: bold; padding: 5px; }")
+        self.heat_scale.setVisible(False)
+        reference_form.addRow(self.heat_scale)
+        self.heat_hint = QLabel()
+        self.heat_hint.setWordWrap(True)
+        self.heat_hint.setVisible(False)
+        reference_form.addRow(self.heat_hint)
         self.reference_info = QLabel("Эталон не загружен")
         self.reference_info.setWordWrap(True)
         reference_form.addRow(self.reference_info)
@@ -291,6 +326,7 @@ class Window(QMainWindow):
         self.reference_class.setCurrentIndex(0)
         self.reference_class.blockSignals(False)
         self.states, self.events, self.index = {}, [], 0
+        self.probabilities = {}
         self.spacing = candidate.spacing
         self.calibration = "imported" if self.spacing else "unknown"
         if self.spacing:
@@ -305,7 +341,7 @@ class Window(QMainWindow):
         state = self.empty_state(frame)
         if candidate.mask is not None:
             state["mask"] = candidate.mask.copy()
-            for key in ("lines", "markers", "phase", "view", "model", "edited"):
+            for key in ("lines", "markers", "phase", "view", "model", "edited", "threshold", "largest_component", "component_stats"):
                 if key in candidate.metadata:
                     state[key] = candidate.metadata[key]
             self.states[0] = state
@@ -358,6 +394,9 @@ class Window(QMainWindow):
                         raise ValueError("Некорректная маска в работе")
                     metadata = json.loads(str(data["metadata_json"].item()))
                     state = {key: metadata[key] for key in ("lines", "markers", "phase", "view", "model", "edited")}
+                    state["threshold"] = metadata.get("threshold", .5)
+                    state["largest_component"] = metadata.get("largest_component", False)
+                    state["component_stats"] = metadata.get("component_stats", {})
                     state["mask"] = mask.astype(np.uint8)
                     index = int(row["frame_index"])
                     states[index] = state
@@ -406,10 +445,26 @@ class Window(QMainWindow):
             self.error(exc)
 
     def set_overlay(self, mode):
-        if mode in ("Эталон EchoNet", "Без масок") and self.tools.currentText() in ("Кисть", "Ластик", "Полигон"):
+        if mode in ("Эталон EchoNet", "Без масок", "Вероятность ЛЖ") and self.tools.currentText() in ("Кисть", "Ластик", "Полигон"):
             self.tools.setCurrentText("Просмотр")
         self.canvas.overlay_mode = mode
+        self.update_heatmap()
         self.canvas.update()
+
+    def update_heatmap(self):
+        probability = self.probabilities.get(self.index) if self.media else None
+        self.canvas.probability = probability
+        heat = self.overlay.currentText() == "Вероятность ЛЖ"
+        self.heat_scale.setVisible(heat and probability is not None)
+        self.heat_hint.setVisible(heat)
+        if probability is None:
+            self.heat_hint.setText("Нет карты вероятностей этого кадра. Обработайте его бинарной моделью. После открытия сохранённой работы требуется повторная обработка.")
+        else:
+            self.heat_hint.setText(
+                f"Вероятность модели: min={float(probability.min()):.3f}, max={float(probability.max()):.3f}. "
+                "Синий — 0, красный — 1. Шкала фиксирована. Порог и фильтр островков не влияют. "
+                "Ползунок «Маска» регулирует наложение; 100% — только цвета карты. "
+                "Это оценка модели, не гарантия правильности.")
 
     def attach_reference(self):
         if not self.media or self.busy:
@@ -466,6 +521,60 @@ class Window(QMainWindow):
             self.log("annotation_changed")
             self.refresh()
 
+    def rebuild_binary_mask(self, threshold):
+        state = self.canvas.state
+        raw = (self.probabilities[self.index] > threshold).astype(np.uint8)
+        state["component_stats"] = {"removed_regions": 0, "removed_pixels": 0}
+        if state.get("largest_component", False):
+            count, labels, stats, _ = cv2.connectedComponentsWithStats(raw, connectivity=8)
+            if count > 1:
+                largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+                filtered = (labels == largest).astype(np.uint8)
+                state["component_stats"] = {
+                    "removed_regions": count-2,
+                    "removed_pixels": int(raw.sum())-int(filtered.sum())}
+                raw = filtered
+        state["mask"] = raw
+
+    def change_component_filter(self, enabled):
+        if not self.media or self.busy or self.index not in self.probabilities:
+            self.refresh()
+            return
+        self.pause()
+        state = self.canvas.state
+        if state.get("edited"):
+            answer = QMessageBox.question(self, "Заменить ручные правки?",
+                "Фильтр заново построит маску из предсказания и заменит ручные правки. Продолжить?")
+            if answer != QMessageBox.StandardButton.Yes:
+                self.refresh()
+                return
+        self.canvas.snapshot()
+        state["largest_component"] = enabled
+        self.rebuild_binary_mask(state.get("threshold", .5))
+        state["edited"] = False
+        self.log("component_filter_changed", enabled=enabled, **state["component_stats"])
+        self.edited()
+
+    def change_threshold(self, value):
+        if not self.media or self.busy or self.index not in self.probabilities:
+            return
+        self.pause()
+        state = self.canvas.state
+        if state.get("edited"):
+            answer = QMessageBox.question(self, "Заменить ручные правки?",
+                "Изменение порога заново построит маску и заменит ручные правки этого кадра. Продолжить?")
+            if answer != QMessageBox.StandardButton.Yes:
+                self.refresh()
+                return
+        self.canvas.snapshot()
+        self.rebuild_binary_mask(value)
+        state["threshold"] = value
+        state["edited"] = False
+        if self.overlay.currentText() != "Вероятность ЛЖ":
+            self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
+        self.log("threshold_changed", threshold=value)
+        self.edited()
+
     def refresh(self):
         if not self.media:
             return
@@ -480,6 +589,32 @@ class Window(QMainWindow):
         stamp = f" · ≈{self.index/self.media.fps:.2f} с" if self.media.fps else " · время неизвестно"
         self.position.setText(f"{self.index} / {self.media.count-1}{stamp}")
         self.scale_info.setText(f"X={self.spacing[0]:.6g}, Y={self.spacing[1]:.6g} мм/px" if self.spacing else "Без калибровки: px и px²")
+        threshold = self.canvas.state.get("threshold", .5)
+        self.threshold.blockSignals(True)
+        self.threshold.setValue(threshold)
+        self.threshold.blockSignals(False)
+        self.threshold_slider.blockSignals(True)
+        self.threshold_slider.setValue(round(threshold*100))
+        self.threshold_slider.blockSignals(False)
+        self.update_heatmap()
+        available = self.index in self.probabilities and not self.busy
+        self.largest_region.blockSignals(True)
+        self.largest_region.setChecked(self.canvas.state.get("largest_component", False))
+        self.largest_region.blockSignals(False)
+        self.largest_region.setEnabled(available)
+        stats = self.canvas.state.get("component_stats", {})
+        if self.canvas.state.get("largest_component", False):
+            note = " После фильтра были ручные правки." if self.canvas.state.get("edited") else ""
+            self.component_hint.setText(
+                f"Фильтр применён: удалено областей {stats.get('removed_regions', 0)}, "
+                f"пикселей {stats.get('removed_pixels', 0)}. Площади и сравнение — по рабочей маске." + note
+                + (" Для отключения после загрузки работы обработайте кадр снова." if not available else ""))
+        else:
+            self.component_hint.setText("Фильтр выключен. Островки не удаляются. Связность: 8 соседей.")
+        self.threshold.setEnabled(available)
+        self.threshold_slider.setEnabled(available)
+        self.threshold_hint.setText("Меньше порог — больше выделенная область. Модель повторно не запускается."
+            if available else "Для изменения порога обработайте кадр бинарной моделью. После открытия сохранённой работы требуется повторная обработка.")
         reference = self.references.get(self.index)
         self.canvas.reference = reference
         self.reference_prev.setEnabled(bool(self.references) and not self.busy)
@@ -512,6 +647,8 @@ class Window(QMainWindow):
                 dice = 2*int((pred & truth).sum())/denominator if denominator else 1.0
                 kind = "рабочая маска с правками" if self.canvas.state.get("edited") else "предсказание"
                 result.append(f"Dice ЛЖ / класс {label} ({kind}): {dice:.4f}")
+                if info.get("outputs") == 1:
+                    result.append(f"Порог: {threshold:.2f}")
             elif info:
                 result.append("Для Dice выберите, какой класс модели соответствует ЛЖ; остальные камеры не размечены.")
         self.metrics.setPlainText("\n".join(result) or "Выберите инструмент или запустите сегментацию")
@@ -574,7 +711,7 @@ class Window(QMainWindow):
     def set_tool(self, name):
         self.pause()
         self.canvas.tool = name
-        if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок"):
+        if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок", "Вероятность ЛЖ"):
             self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.canvas.pending = []
         self.canvas.update()
@@ -635,6 +772,7 @@ class Window(QMainWindow):
         if self.media and not self.busy and QMessageBox.question(self, "Очистить", "Удалить маску, отрезки и метки этого кадра?") == QMessageBox.StandardButton.Yes:
             self.pause()
             self.canvas.snapshot()
+            self.canvas.state.clear()
             self.canvas.state.update(self.empty_state(self.canvas.image))
             self.edited()
 
@@ -651,6 +789,8 @@ class Window(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         self.busy = True
+        self.threshold.setEnabled(False)
+        self.threshold_slider.setEnabled(False)
         for widget in (self.canvas, self.open_button, self.predict_button, self.slider, self.frame_number,
                        self.start, self.end, self.phase, self.view):
             widget.setEnabled(False)
@@ -661,10 +801,18 @@ class Window(QMainWindow):
         self.job.finished.connect(self.prediction_finished)
         self.job.start()
 
-    def predicted(self, mask, segmenter):
+    def predicted(self, result, segmenter):
         self.segmenter = segmenter
         self.canvas.snapshot()
-        self.canvas.state["mask"] = mask
+        probability = result["probabilities"]
+        if probability is not None:
+            self.probabilities[self.index] = probability.copy()
+        else:
+            self.probabilities.pop(self.index, None)
+        self.canvas.state["largest_component"] = False
+        self.canvas.state["component_stats"] = {"removed_regions": 0, "removed_pixels": 0}
+        self.canvas.state["mask"] = result["mask"]
+        self.canvas.state["threshold"] = segmenter.threshold
         self.canvas.state["model"] = segmenter.info.copy()
         self.canvas.state["edited"] = False
         self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")

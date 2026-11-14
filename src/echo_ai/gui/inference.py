@@ -23,10 +23,13 @@ class Segmenter:
         self.model = UNet(out_channels=channels, base_channels=int(state["inc.layers.0.weight"].shape[0]))
         self.model.load_state_dict(state)
         self.model.eval()
+        self.threshold = float(cfg.get("threshold", .5))
+        if not np.isfinite(self.threshold) or not .01 <= self.threshold <= .99:
+            raise ValueError("Некорректный порог в checkpoint")
         self.info = {"checkpoint": self.path, "outputs": channels,
-                     "image_size": self.size, "diagnostic_only": bool(saved.get("diagnostic_only", False))}
+                     "image_size": self.size, "threshold": self.threshold, "diagnostic_only": bool(saved.get("diagnostic_only", False))}
 
-    def predict(self, image):
+    def predict(self, image, return_probabilities=False):
         a = gray(image)
         a = (a-a.min()) / max(float(a.max()-a.min()), 1e-8)
         h, w = a.shape
@@ -40,6 +43,11 @@ class Segmenter:
             logits = self.model(x)
             if not torch.isfinite(logits).all():
                 raise ValueError("Модель вернула NaN/Inf")
-            mask = (logits[:, 0] > 0).long() if logits.shape[1] == 1 else logits.argmax(1)
-        mask = mask[:, dh//2:dh//2+nh, dw//2:dw//2+nw].float()[None]
-        return F.interpolate(mask, size=(h, w), mode="nearest")[0, 0].numpy().astype(np.uint8)
+            binary = logits.shape[1] == 1
+            values = logits[:, 0].sigmoid() if binary else logits.argmax(1).float()
+        values = values[:, dh//2:dh//2+nh, dw//2:dw//2+nw][None]
+        values = F.interpolate(values, size=(h, w), mode="nearest")[0, 0].numpy()
+        mask = (values > self.threshold).astype(np.uint8) if binary else values.astype(np.uint8)
+        if return_probabilities:
+            return {"mask": mask, "probabilities": values if binary else None}
+        return mask
