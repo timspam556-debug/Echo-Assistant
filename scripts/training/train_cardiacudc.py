@@ -97,19 +97,35 @@ def run_epoch(model, loader, device, optimizer=None, criterion=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed")
-    parser.add_argument("--checkpoint", type=Path,
-        required=True, help="Путь к бинарному checkpoint для явного переноса весов")
+    parser.add_argument("--data", type=Path, default=None)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--checkpoint", type=Path, help="Новое дообучение из бинарных или 5-классовых весов")
+    source.add_argument("--resume", type=Path, help="Продолжение из last.pt с состоянием Adam; epochs — итоговая эпоха")
     parser.add_argument("--epochs", type=int, default=5)
-    parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--image-size", type=int, default=256)
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--image-size", type=int, default=None)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--device", choices=["auto", "cpu", "cuda"], default="auto")
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--head-lr", type=float, default=1e-3)
-    parser.add_argument("--background-weight", type=float, default=0.1)
+    parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--head-lr", type=float, default=None)
+    parser.add_argument("--background-weight", type=float, default=None)
     parser.add_argument("--check-data", action="store_true")
     args = parser.parse_args()
+    source_path = args.resume or args.checkpoint
+    saved = torch.load(source_path, map_location="cpu", weights_only=True)
+    old_config = saved.get("config", {})
+    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1)
+    for name, default in defaults.items():
+        value = getattr(args, name)
+        inherited = old_config.get(name, default) if args.resume else default
+        if args.resume and value is not None and value != inherited:
+            parser.error(f"--resume сохраняет {name}={inherited}; для новых настроек используйте --checkpoint")
+        setattr(args, name, inherited if value is None else value)
+    if args.data is None:
+        args.data = Path(old_config['data']) if args.resume else Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed"
+    start_epoch = int(saved['epoch']) + 1 if args.resume else 1
+    if args.resume and args.epochs < start_epoch and not args.check_data:
+        parser.error("--epochs должен быть больше сохранённого номера эпохи")
     if min(args.epochs, args.batch_size, args.threads) < 1 or args.image_size < 16 or min(args.lr,args.head_lr)<=0:
         parser.error("Некорректные параметры")
     if not 0 < args.background_weight <= 1:
@@ -123,16 +139,29 @@ def main():
     if {r["file_sha256"] for r in train.rows} & {r["file_sha256"] for r in val.rows}:
         raise ValueError("Дубликаты файлов между выборками")
     print(f"Train: {len(train)} frames / {len(train.patients)} IDs; validation: {len(val)} frames / {len(val.patients)} IDs",flush=True)
-    saved = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     weights = saved["model_state_dict"]
-    if weights["out.weight"].shape[0] != 1:
-        raise ValueError("Для переноса ожидаются веса бинарной модели CAMUS")
-    base = int(saved["config"].get("base_channels", 32))
+    channels = weights["out.weight"].shape[0]
+    if channels not in (1, 5) or (args.resume and channels != 5):
+        raise ValueError("Нужны 1 или 5 выходов; resume поддерживает только 5")
+    base = int(old_config.get("base_channels", 32))
     model = UNet(out_channels=5, base_channels=base)
-    result = model.load_state_dict({k:v for k,v in weights.items() if not k.startswith("out.")}, strict=False)
-    if set(result.missing_keys) != {"out.weight", "out.bias"} or result.unexpected_keys:
-        raise ValueError("Несовместимая архитектура исходных весов")
-    print(f"Transferred CAMUS epoch {saved['epoch']}; new 5-class output layer",flush=True)
+    if channels == 5:
+        model.load_state_dict(weights, strict=True)
+        print(f"Loaded all 5-class weights, source epoch {saved['epoch']}", flush=True)
+    else:
+        result = model.load_state_dict({k:v for k,v in weights.items() if not k.startswith("out.")}, strict=False)
+        if set(result.missing_keys) != {"out.weight", "out.bias"} or result.unexpected_keys:
+            raise ValueError("Несовместимая архитектура исходных весов")
+        print(f"Transferred binary epoch {saved['epoch']}; new 5-class output layer",flush=True)
+    selection = {"training": train.rows, "validation": val.rows}
+    if args.resume:
+        old_selection = saved.get("selection")
+        if old_selection is None:
+            old_selection = json.loads(source_path.with_name("selection.json").read_text(encoding="utf-8"))
+        if selection != old_selection:
+            raise ValueError("Выборки изменились. Для нового набора используйте --checkpoint, не --resume")
+        if "optimizer_state_dict" not in saved:
+            raise ValueError("Checkpoint не содержит состояние оптимизатора")
     if args.check_data:
         for dataset in (train,val):
             for i in range(len(dataset)):
@@ -154,8 +183,26 @@ def main():
     optimizer=torch.optim.Adam([
         {"params": [p for n,p in model.named_parameters() if not n.startswith("out.")], "lr": args.lr},
         {"params": model.out.parameters(), "lr": args.head_lr}])
+    generator = torch.Generator().manual_seed(42)
+    if args.resume:
+        optimizer.load_state_dict(saved["optimizer_state_dict"])
+        if "loader_rng_state" in saved:
+            generator.set_state(saved["loader_rng_state"])
+        else:
+            # Legacy checkpoints did not save RNG. Replay only index generation.
+            replay = DataLoader(range(len(train)), batch_size=args.batch_size, shuffle=True,
+                                num_workers=0, generator=generator)
+            for _ in range(start_epoch - 1):
+                for _batch in replay:
+                    pass
+            print("Legacy checkpoint: restored shuffle by replay; exact global RNG unavailable", flush=True)
+        if "torch_rng_state" in saved:
+            torch.set_rng_state(saved["torch_rng_state"])
+        if device == "cuda" and "cuda_rng_state" in saved:
+            torch.cuda.set_rng_state_all(saved["cuda_rng_state"])
+        print(f"Resume at epoch {start_epoch}; optimizer restored", flush=True)
     train_loader=DataLoader(train,batch_size=args.batch_size,shuffle=True,num_workers=0,
-                            generator=torch.Generator().manual_seed(42))
+                            generator=generator)
     val_loader=DataLoader(val,batch_size=args.batch_size,shuffle=False,num_workers=0)
     run=ROOT/"outputs/training/multiclass"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run.mkdir(parents=True,exist_ok=False)
@@ -166,11 +213,14 @@ def main():
     (run/"config.json").write_text(json.dumps(config,indent=2),encoding="utf-8")
     (run/"selection.json").write_text(json.dumps({"training":train.rows,"validation":val.rows},indent=2),encoding="utf-8")
     print(f"Device: {device}; results: {run}",flush=True)
-    best=-1
+    # New output directory: preserve the starting checkpoint as a baseline best.
+    best=float(saved["val_mean_dice"]) if args.resume else -1
+    if args.resume:
+        torch.save(saved, run/"best.pt")
     with (run/"history.csv").open("w",encoding="utf-8",newline="") as f:
         writer=csv.writer(f)
         writer.writerow(["epoch","train_loss","val_loss","val_mean_dice","dice_1","dice_2","dice_3","dice_4","seconds"])
-        for epoch in range(1,args.epochs+1):
+        for epoch in range(start_epoch,args.epochs+1):
             started=time.perf_counter()
             train_loss,_=run_epoch(model,train_loader,device,optimizer,criterion)
             val_loss,dice=run_epoch(model,val_loader,device,criterion=criterion)
@@ -178,7 +228,11 @@ def main():
             writer.writerow([epoch,train_loss,val_loss,mean,*dice,elapsed]);f.flush()
             checkpoint={"epoch":epoch,"model_state_dict":model.state_dict(),
                         "optimizer_state_dict":optimizer.state_dict(),"config":config,
-                        "val_mean_dice":mean,"val_class_dice":dice}
+                        "val_mean_dice":mean,"val_class_dice":dice,
+                        "selection":selection,"loader_rng_state":generator.get_state(),
+                        "torch_rng_state":torch.get_rng_state()}
+            if device == "cuda":
+                checkpoint["cuda_rng_state"] = torch.cuda.get_rng_state_all()
             def save(name):
                 temporary=run/(name+".tmp")
                 torch.save(checkpoint,temporary)
