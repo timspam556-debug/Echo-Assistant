@@ -62,11 +62,12 @@ class ReviewedDataset(Dataset):
         return F.pad(x, pad)[0], F.pad(y, pad)[0, 0].long()
 
 
-def run_epoch(model, loader, device, optimizer=None, criterion=None):
+def run_epoch(model, loader, device, optimizer=None, criterion=None, detailed=False):
     if criterion is None:
         criterion = ForegroundSegmentationLoss().to(device)
     model.train(optimizer is not None)
     total_loss = count = 0
+    empty_count = empty_fp_frames = empty_fp_pixels = empty_pixels = 0
     intersection = torch.zeros(4, device=device, dtype=torch.float64)
     denominator = torch.zeros_like(intersection)
     with torch.set_grad_enabled(optimizer is not None):
@@ -83,6 +84,13 @@ def run_epoch(model, loader, device, optimizer=None, criterion=None):
                 optimizer.step()
             with torch.no_grad():
                 prediction = logits.argmax(1)
+                empty = (masks == 0).flatten(1).all(1)
+                if empty.any():
+                    fp = (prediction[empty] != 0).flatten(1)
+                    empty_count += int(empty.sum())
+                    empty_fp_frames += int(fp.any(1).sum())
+                    empty_fp_pixels += int(fp.sum())
+                    empty_pixels += fp.numel()
                 for k in range(1, 5):
                     pred, truth = prediction == k, masks == k
                     intersection[k-1] += (pred & truth).sum()
@@ -91,7 +99,11 @@ def run_epoch(model, loader, device, optimizer=None, criterion=None):
                 count += images.size(0)
             if step % 10 == 0 or step == len(loader):
                 print(f"  {'train' if optimizer is not None else 'val'}: {step}/{len(loader)} batches", flush=True)
-    dice = (2*intersection / denominator.clamp_min(1)).cpu().tolist()
+    dice = torch.where(denominator > 0, 2*intersection / denominator.clamp_min(1), torch.ones_like(denominator)).cpu().tolist()
+    if detailed:
+        return dict(loss=total_loss/count, dice=dice, mean_dice=float(np.mean(dice)),
+                    empty_frames=empty_count, fp_frame_rate=empty_fp_frames/max(empty_count,1),
+                    fp_pixel_rate=empty_fp_pixels/max(empty_pixels,1))
     return total_loss/count, dice
 
 
@@ -125,6 +137,8 @@ def main():
         setattr(args, name, inherited if value is None else value)
     if args.data is None:
         args.data = Path(old_config['data']) if args.resume else Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed"
+    if args.resume and old_config.get('loss_version', 1) < 2 and args.connectivity_weight:
+        parser.error('Connectivity loss changed: use --checkpoint for a new experiment, not --resume')
     start_epoch = int(saved['epoch']) + 1 if args.resume else 1
     if args.resume and args.epochs < start_epoch and not args.check_data:
         parser.error("--epochs должен быть больше сохранённого номера эпохи")
@@ -155,7 +169,23 @@ def main():
         if set(result.missing_keys) != {"out.weight", "out.bias"} or result.unexpected_keys:
             raise ValueError("Несовместимая архитектура исходных весов")
         print(f"Transferred binary epoch {saved['epoch']}; new 5-class output layer",flush=True)
-    selection = {"training": train.rows, "validation": val.rows}
+    evaluations = {"validation": val}
+    for name in ("video_validation", "background_validation"):
+        if (args.data / (name+".csv")).exists():
+            ds = ReviewedDataset(args.data, name, args.image_size)
+            if train.patients & ds.patients:
+                raise ValueError("Training/holdout group leakage: " + name)
+            evaluations[name] = ds
+    seen = {}
+    for name, ds in {"training":train, **evaluations}.items():
+        for row in ds.rows:
+            with np.load(ds.root / row['sample_path'], allow_pickle=False) as z:
+                image = z['image'].astype(np.float64)
+                digest = hashlib.sha256(str(image.shape).encode()+image.tobytes()).hexdigest()
+            if digest in seen and seen[digest] != name:
+                raise ValueError("Identical image across splits")
+            seen[digest] = name
+    selection = {"training": train.rows, **{name: ds.rows for name,ds in evaluations.items()}}
     if args.resume:
         old_selection = saved.get("selection")
         if old_selection is None:
@@ -165,7 +195,7 @@ def main():
         if "optimizer_state_dict" not in saved:
             raise ValueError("Checkpoint не содержит состояние оптимизатора")
     if args.check_data:
-        for dataset in (train,val):
+        for dataset in (train,*evaluations.values()):
             for i in range(len(dataset)):
                 x,y=dataset[i]
                 assert x.shape==(1,args.image_size,args.image_size) and y.dtype==torch.long
@@ -205,46 +235,75 @@ def main():
         print(f"Resume at epoch {start_epoch}; optimizer restored", flush=True)
     train_loader=DataLoader(train,batch_size=args.batch_size,shuffle=True,num_workers=0,
                             generator=generator)
-    val_loader=DataLoader(val,batch_size=args.batch_size,shuffle=False,num_workers=0)
+    loaders={name:DataLoader(ds,batch_size=args.batch_size,shuffle=False,num_workers=0)
+             for name,ds in evaluations.items()}
+    def evaluate():
+        metrics={name:run_epoch(model,loader,device,criterion=criterion,detailed=True)
+                 for name,loader in loaders.items()}
+        if 'background_validation' in metrics and metrics['background_validation']['empty_frames'] != len(evaluations['background_validation']):
+            raise ValueError('Background holdout contains nonempty masks')
+        return metrics
+    # Equal domain weighting; background uses false-positive rates, not Dice.
+    def score(metrics):
+        values=[m['mean_dice'] for name,m in metrics.items() if name!='background_validation']
+        if 'background_validation' in metrics:
+            m=metrics['background_validation']
+            values.append(1-(m['fp_frame_rate']+m['fp_pixel_rate'])/2)
+        return float(np.mean(values))
+    initial=evaluate()
+    best=score(initial)
+    best_epoch=start_epoch-1
+    historical=None
+    if args.resume:
+        best_path=source_path.with_name('best.pt')
+        if not best_path.exists():
+            raise ValueError('Resume requires sibling best.pt to preserve historical best')
+        historical=torch.load(best_path,map_location='cpu',weights_only=True)
+        if historical.get('selection') != selection:
+            raise ValueError('Historical best selection mismatch; use --checkpoint for a new experiment')
+        model.load_state_dict(historical['model_state_dict'])
+        historical_metrics=evaluate()
+        model.load_state_dict(saved['model_state_dict'])
+        if score(historical_metrics)>=best:
+            best=score(historical_metrics);best_epoch=historical['epoch']
+        else:
+            historical=None
     run=ROOT/"outputs/training/multiclass"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run.mkdir(parents=True,exist_ok=False)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
-    config.update(loss="0.5 weighted CE + 0.5 foreground soft Dice", out_channels=5,base_channels=base,device=device,seed=42,
-                  label_mapping="Original IDs 0..4; anatomy UNVERIFIED",
-                  preprocessing="per-image minmax, aspect-preserving resize, zero pad; original NPZ orientation")
-    (run/"config.json").write_text(json.dumps(config,indent=2),encoding="utf-8")
-    (run/"selection.json").write_text(json.dumps({"training":train.rows,"validation":val.rows},indent=2),encoding="utf-8")
-    print(f"Device: {device}; results: {run}",flush=True)
-    # New output directory: preserve the starting checkpoint as a baseline best.
-    best=float(saved["val_mean_dice"]) if args.resume else -1
-    if args.resume:
-        torch.save(saved, run/"best.pt")
-    with (run/"history.csv").open("w",encoding="utf-8",newline="") as f:
-        writer=csv.writer(f)
-        writer.writerow(["epoch","train_loss","val_loss","val_mean_dice","dice_1","dice_2","dice_3","dice_4","seconds"])
+    config.update(base_channels=base,out_channels=5,selection_rule='mean of domain Dice and background specificity',
+                  loss_version=2, label_mapping='0 background, 1 LV, 2 LA, 3 RA, 4 RV')
+    (run/'config.json').write_text(json.dumps(config,indent=2),encoding='utf-8')
+    (run/'selection.json').write_text(json.dumps(selection,indent=2),encoding='utf-8')
+    def checkpoint(epoch,metrics):
+        result=dict(epoch=epoch,model_state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),
+                    config=config,selection=selection,metrics=metrics,val_mean_dice=metrics['validation']['mean_dice'],
+                    val_class_dice=metrics['validation']['dice'],best_score=best,best_epoch=best_epoch,
+                    loader_rng_state=generator.get_state(),torch_rng_state=torch.get_rng_state())
+        if device=='cuda':result['cuda_rng_state']=torch.cuda.get_rng_state_all()
+        return result
+    def save(name,value):
+        temp=run/(name+'.tmp');torch.save(value,temp);temp.replace(run/name)
+    save('best.pt', historical if historical is not None else checkpoint(start_epoch-1,initial))
+    print('Results:',run,flush=True)
+    print('Baseline:',json.dumps(initial),flush=True)
+    with (run/'history.jsonl').open('w',encoding='utf-8') as history:
+        def record(epoch,loss,metrics,seconds):
+            row=dict(epoch=epoch,train_loss=loss,metrics=metrics,score=score(metrics),seconds=seconds)
+            history.write(json.dumps(row)+'\n');history.flush()
+            print(json.dumps(row),flush=True)
+        record(start_epoch-1,None,initial,0)
         for epoch in range(start_epoch,args.epochs+1):
             started=time.perf_counter()
             train_loss,_=run_epoch(model,train_loader,device,optimizer,criterion)
-            val_loss,dice=run_epoch(model,val_loader,device,criterion=criterion)
-            mean=float(np.mean(dice)); elapsed=time.perf_counter()-started
-            writer.writerow([epoch,train_loss,val_loss,mean,*dice,elapsed]);f.flush()
-            checkpoint={"epoch":epoch,"model_state_dict":model.state_dict(),
-                        "optimizer_state_dict":optimizer.state_dict(),"config":config,
-                        "val_mean_dice":mean,"val_class_dice":dice,
-                        "selection":selection,"loader_rng_state":generator.get_state(),
-                        "torch_rng_state":torch.get_rng_state()}
-            if device == "cuda":
-                checkpoint["cuda_rng_state"] = torch.cuda.get_rng_state_all()
-            def save(name):
-                temporary=run/(name+".tmp")
-                torch.save(checkpoint,temporary)
-                temporary.replace(run/name)
-            save("last.pt")
-            if mean>best:
-                best=mean;save("best.pt")
-            print(f"Epoch {epoch}/{args.epochs}: train loss={train_loss:.4f}, val loss={val_loss:.4f}, "
-                  f"val mean Dice={mean:.4f}, class Dice={[round(v,4) for v in dice]}, {elapsed:.0f}s",flush=True)
+            metrics=evaluate();current=score(metrics)
+            improved=current>best
+            if improved:best=current;best_epoch=epoch
+            value=checkpoint(epoch,metrics)
+            save('last.pt',value)
+            if improved:save('best.pt',value)
+            record(epoch,train_loss,metrics,time.perf_counter()-started)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

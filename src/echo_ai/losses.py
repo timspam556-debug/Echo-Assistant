@@ -47,5 +47,19 @@ class ForegroundSegmentationLoss(nn.Module):
             selected = torch.as_tensor(islands, device=logits.device)
             # Do not suppress islands that belong to the annotated target.
             selected = selected * (1-truth)
+            # When a single annotated component is split, restore missing target
+            # pixels instead of deleting a legitimate fragment. Selection is detached.
+            missing = np.zeros_like(islands)
+            target_np = target.detach().cpu().numpy()
+            for b in range(len(hard)):
+                for k in range(1,5):
+                    nt, regions = cv2.connectedComponents((target_np[b] == k).astype(np.uint8), 8)
+                    for region in range(1, nt):
+                        inside = regions == region
+                        npred, _ = cv2.connectedComponents(((hard[b] == k) & inside).astype(np.uint8), 8)
+                        if npred > 2:
+                            missing[b,k-1] = np.maximum(missing[b,k-1], ((hard[b] != k) & inside).astype(np.uint8))
+            restore = torch.as_tensor(missing, device=logits.device)
+            loss = loss + self.connectivity_weight * (-probabilities.clamp_min(1e-7).log()*restore).sum() / restore.sum().clamp_min(1)
             loss = loss + self.connectivity_weight * (probabilities*selected).sum() / selected.sum().clamp_min(1)
         return loss
