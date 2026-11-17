@@ -6,3 +6,5 @@ Dataset: %USERPROFILE%/Echo Ai/dataset/echo_accepted_v5.
 Run manually in PowerShell: ./scripts/training/run_accepted_v5.ps1
 Starting weights: original 5-class best epoch 24, not the previous adaptation experiment. New run directory, 10 epochs, CPU 5 threads, lr 1e-5, regularization weights .02.
 Preparation tool requires --archive, --provenance (pixel-hash to original source row JSON), --output. This provenance index is local data, not included in Git. Dataset-local provenance.json can be used to rebuild this same accepted archive.
+
+Simplified evaluation: echo_accepted_v6 combines 14 old and 1 video holdout into validation.csv (15 total). Training remains 112, background holdout 3. Run scripts/training/run_accepted.ps1. No separate video_validation.csv or video Dice. Model selection now weights combined segmentation Dice and background specificity equally.
