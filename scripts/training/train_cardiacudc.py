@@ -108,6 +108,20 @@ def run_epoch(model, loader, device, optimizer=None, criterion=None, detailed=Fa
     return total_loss/count, dice
 
 
+def format_epoch_summary(epoch, epochs, loss, metrics, seconds, improved=False, best_epoch=0):
+    title='До обучения' if loss is None else f'Эпоха {epoch}/{epochs}'
+    parts=[title]
+    if loss is not None:parts.append(f'ошибка обучения={loss:.4f}')
+    parts.append(f'Dice={metrics["validation"]["mean_dice"]:.4f}')
+    if 'background_validation' in metrics:
+        bg=metrics['background_validation']
+        parts.append(f'лишние пиксели на фоне={bg["fp_pixel_rate"]:.2%}')
+    if loss is not None:
+        parts.append(f'{seconds:.0f} с')
+        parts.append('сохранена лучшая модель' if improved else f'лучшая: эпоха {best_epoch}')
+    return ' | '.join(parts)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=None)
@@ -285,13 +299,11 @@ def main():
         temp=run/(name+'.tmp');torch.save(value,temp);temp.replace(run/name)
     save('best.pt', historical if historical is not None else checkpoint(start_epoch-1,initial))
     print('Results:',run,flush=True)
-    print('Baseline:',json.dumps({k:{n:v for n,v in m.items() if n!='source_dice'} for k,m in initial.items()}),flush=True)
     with (run/'history.jsonl').open('w',encoding='utf-8') as history:
-        def record(epoch,loss,metrics,seconds):
+        def record(epoch,loss,metrics,seconds,improved=False):
             row=dict(epoch=epoch,train_loss=loss,metrics=metrics,score=score(metrics),seconds=seconds)
             history.write(json.dumps(row)+'\n');history.flush()
-            display={**row,'metrics':{k:{n:v for n,v in m.items() if n!='source_dice'} for k,m in metrics.items()}}
-            print(json.dumps(display),flush=True)
+            print(format_epoch_summary(epoch,args.epochs,loss,metrics,seconds,improved,best_epoch),flush=True)
         record(start_epoch-1,None,initial,0)
         for epoch in range(start_epoch,args.epochs+1):
             started=time.perf_counter()
@@ -302,7 +314,7 @@ def main():
             value=checkpoint(epoch,metrics)
             save('last.pt',value)
             if improved:save('best.pt',value)
-            record(epoch,train_loss,metrics,time.perf_counter()-started)
+            record(epoch,train_loss,metrics,time.perf_counter()-started,improved)
 
 
 if __name__ == '__main__':
