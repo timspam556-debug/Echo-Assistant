@@ -133,6 +133,19 @@ class Window(QMainWindow):
         self.component_hint = QLabel("Фильтр только для бинарного предсказания; обучение не меняется.")
         self.component_hint.setWordWrap(True)
         form.addRow(self.component_hint)
+        self.cosmetic_largest = QCheckBox("Косметика: одна область на камеру")
+        form.addRow(self.cosmetic_largest)
+        self.cosmetic_area = QSpinBox()
+        self.cosmetic_area.setRange(0, 10000)
+        self.cosmetic_area.setValue(20)
+        form.addRow("Удалять островки меньше (пикс.)", self.cosmetic_area)
+        self.cosmetic_radius = QSpinBox()
+        self.cosmetic_radius.setRange(0, 10)
+        self.cosmetic_radius.setValue(1)
+        form.addRow("Радиус сглаживания (пикс.)", self.cosmetic_radius)
+        cosmetic_button = QPushButton("Применить косметику к кадру")
+        cosmetic_button.clicked.connect(self.apply_cosmetics)
+        form.addRow(cosmetic_button)
         self.phase = QComboBox()
         self.phase.addItems(["Не задана", "ED · конец диастолы", "ES · конец систолы"])
         self.phase.currentTextChanged.connect(self.set_phase)
@@ -535,6 +548,18 @@ class Window(QMainWindow):
                     "removed_pixels": int(raw.sum())-int(filtered.sum())}
                 raw = filtered
         state["mask"] = raw
+
+    def apply_cosmetics(self):
+        if not self.media or self.busy:
+            return
+        self.pause()
+        from .postprocess import clean_mask
+        self.canvas.snapshot()
+        self.canvas.state["mask"] = clean_mask(
+            self.canvas.state["mask"], self.cosmetic_area.value(),
+            self.cosmetic_radius.value(), self.cosmetic_largest.isChecked())
+        self.canvas.state["edited"] = True
+        self.edited()
 
     def change_component_filter(self, enabled):
         if not self.media or self.busy or self.index not in self.probabilities:

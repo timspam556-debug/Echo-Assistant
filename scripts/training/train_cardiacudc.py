@@ -109,12 +109,14 @@ def main():
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--head-lr", type=float, default=None)
     parser.add_argument("--background-weight", type=float, default=None)
+    parser.add_argument("--perimeter-weight", type=float, default=None)
+    parser.add_argument("--connectivity-weight", type=float, default=None)
     parser.add_argument("--check-data", action="store_true")
     args = parser.parse_args()
     source_path = args.resume or args.checkpoint
     saved = torch.load(source_path, map_location="cpu", weights_only=True)
     old_config = saved.get("config", {})
-    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1)
+    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0)
     for name, default in defaults.items():
         value = getattr(args, name)
         inherited = old_config.get(name, default) if args.resume else default
@@ -172,14 +174,14 @@ def main():
             x,y=next(iter(DataLoader(val,batch_size=2)))
             output=model(x)
             assert output.shape==(len(x),5,args.image_size,args.image_size)
-            assert torch.isfinite(ForegroundSegmentationLoss(args.background_weight)(output,y))
+            assert torch.isfinite(ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight)(output,y))
         print("Data and transferred model: OK. No training, no weights saved.")
         return
     device = args.device
     if device == "auto": device="cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available(): parser.error("CUDA недоступна")
     model.to(device)
-    criterion = ForegroundSegmentationLoss(args.background_weight).to(device)
+    criterion = ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight).to(device)
     optimizer=torch.optim.Adam([
         {"params": [p for n,p in model.named_parameters() if not n.startswith("out.")], "lr": args.lr},
         {"params": model.out.parameters(), "lr": args.head_lr}])

@@ -42,6 +42,7 @@ class VideoEditor(QMainWindow):
         self.setFont(QFont('Segoe UI', 10))
         self.setWindowTitle('Echo AI — Разметка видео')
         self.resize(1450, 900)
+        self.prediction_worker = None
         self.cap = None
         self.project = None
         self.state = None
@@ -55,10 +56,15 @@ class VideoEditor(QMainWindow):
         self.canvas.changed.connect(self.changed)
         self.setup()
 
+    def open_live_dataset(self):
+        from live_dataset import LiveDataset
+        self.live_window = LiveDataset()
+        self.live_window.show()
+
     def setup(self):
         root = QWidget(); self.setCentralWidget(root); layout = QVBoxLayout(root)
         top = QHBoxLayout()
-        for name, fn in [('Открыть видео / новый проект', self.new_project), ('Продолжить проект', self.open_project),
+        for name, fn in [('Живой датасет', self.open_live_dataset), ('Открыть видео / новый проект', self.new_project), ('Продолжить проект', self.open_project),
                          ('Предложить кадры', self.suggest_frames), ('Сохранить', self.save_clicked), ('Экспорт принятых', self.export)]:
             b = QPushButton(name); b.clicked.connect(fn); top.addWidget(b)
         layout.addLayout(top)
@@ -83,6 +89,18 @@ class VideoEditor(QMainWindow):
         split.addWidget(left)
         right=QWidget();rv=QVBoxLayout(right)
         self.target=QLabel('Кадр разметки не выбран');self.target.setWordWrap(True);rv.addWidget(self.target)
+        modelbar=QHBoxLayout()
+        self.model_picker=QComboBox();self.model_picker.setMinimumWidth(280)
+        repo=Path(__file__).resolve().parents[2]
+        default=repo/'outputs/training/multiclass/20261116_203239_381600/best.pt'
+        paths=[default] if default.is_file() else []
+        for branch in ['outputs/training/multiclass','outputs/training/experiments','models']:
+            paths.extend(p for p in sorted((repo/branch).rglob('best.pt')) if p not in paths)
+        for p in paths:self.model_picker.addItem(p.parent.name+' / best.pt',str(p))
+        modelbar.addWidget(self.model_picker,1)
+        choose=QPushButton('Выбрать веса…');choose.clicked.connect(self.choose_prediction_model);modelbar.addWidget(choose)
+        self.predict_button=QPushButton('Предсказать маску');self.predict_button.clicked.connect(self.predict_mask);modelbar.addWidget(self.predict_button)
+        rv.addLayout(modelbar)
         bar=QHBoxLayout();self.classes=QComboBox();self.classes.addItems(['Ластик / фон', 'Красный — ЛЖ', 'Синий — ЛП', 'Фиолетовый — ПП', 'Зелёный — ПЖ']);self.classes.setCurrentIndex(1)
         self.classes.currentIndexChanged.connect(lambda v:setattr(self.canvas,'cls',v));bar.addWidget(self.classes)
         self.brush=QSpinBox();self.brush.setRange(1,150);self.brush.setValue(10);self.brush.valueChanged.connect(lambda v:setattr(self.canvas,'brush',v));bar.addWidget(QLabel('Кисть'));bar.addWidget(self.brush)
@@ -101,6 +119,53 @@ class VideoEditor(QMainWindow):
                             ('Ctrl+S',self.save_clicked),('Ctrl+Z',self.canvas.undo),('Ctrl+Y',self.canvas.redo),('Ctrl+Return',self.select_frame)]:
             a=QAction(self);a.setShortcut(shortcut);a.triggered.connect(fn);self.addAction(a)
         self.statusBar().showMessage('Пробел: видео · ←/→: соседний кадр · Ctrl+Enter: выбрать кадр · Ctrl+S: сохранить · кисть/масштаб как в редакторе')
+
+    def choose_prediction_model(self):
+        path,_=QFileDialog.getOpenFileName(self,'Пяти-классовая модель','', 'Веса (*.pt)',options=QFileDialog.Option.DontUseNativeDialog)
+        if path:
+            index=self.model_picker.findData(path)
+            if index<0:self.model_picker.addItem(Path(path).parent.name+' / '+Path(path).name,path);index=self.model_picker.count()-1
+            self.model_picker.setCurrentIndex(index)
+
+    @guarded
+    def predict_mask(self):
+        if self.selected is None:
+            QMessageBox.information(self,'Выберите кадр','Сначала нажмите «Размечать показанный кадр».');return
+        if self.prediction_worker is not None:return
+        path=self.model_picker.currentData()
+        if not path:raise ValueError('Выберите файл модели .pt')
+        self.timer.stop();self.save_current()
+        from annotation_prediction import PredictionWorker
+        self.prediction_context=(self.project,self.selected,str(path))
+        worker=PredictionWorker(path,self.selected_image,self)
+        self.prediction_worker=worker
+        worker.predicted.connect(self.apply_prediction)
+        worker.failed.connect(self.prediction_error)
+        worker.finished.connect(self.prediction_finished)
+        self.centralWidget().setEnabled(False)
+        self.statusBar().showMessage('Модель размечает выбранный кадр…')
+        worker.start()
+
+    @guarded
+    def apply_prediction(self,mask):
+        project,index,path=self.prediction_context
+        if self.project!=project or self.selected!=index:return
+        if mask.shape!=self.canvas.mask.shape or not np.isin(mask,range(5)).all():raise ValueError('Неверная маска модели')
+        self.canvas.history.append(self.canvas.mask.copy())
+        self.canvas.history=self.canvas.history[-20:];self.canvas.redo_stack.clear()
+        self.canvas.mask=mask.copy();self.canvas.update()
+        record=self.state['records'][str(index)]
+        record['model_draft_checkpoint']=path
+        self.changed()
+        self.statusBar().showMessage('Черновик сохранён. Исправьте маску и нажмите «Принять». Ctrl+Z возвращает прежнюю маску.')
+
+    def prediction_error(self,message):
+        QMessageBox.critical(self,'Ошибка предсказания',message)
+
+    def prediction_finished(self):
+        worker=self.prediction_worker;self.prediction_worker=None
+        self.centralWidget().setEnabled(True)
+        if worker:worker.deleteLater()
 
     def overlay(self,v):self.canvas.overlay=v;self.canvas.update()
     def opacity(self,v):self.canvas.opacity=v;self.canvas.update()
@@ -305,6 +370,8 @@ class VideoEditor(QMainWindow):
         return len(accepted)
 
     def closeEvent(self,event):
+        if self.prediction_worker is not None:
+            QMessageBox.information(self,'Предсказание','Дождитесь завершения предсказания перед закрытием.');event.ignore();return
         self.timer.stop()
         try:self.save_current()
         except Exception as exc:

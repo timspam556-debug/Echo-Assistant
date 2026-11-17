@@ -279,12 +279,17 @@ class Main(QMainWindow):
         self.canvas.changed.connect(self.mark_dirty)
         self.setup_ui()
 
+    def open_live_dataset(self):
+        from live_dataset import LiveDataset
+        self.live_window = LiveDataset()
+        self.live_window.show()
+
     def setup_ui(self):
         central = QWidget()
         self.setCentralWidget(central)
         layout = QVBoxLayout(central)
         top = QHBoxLayout()
-        for label, fn in [('Разметка видео', self.open_video_editor), ('Открыть папку', self.open_folder), ('Открыть ZIP', self.open_zip), ('Импорт CardiacUDC', self.import_cardiac), ('Сохранить', self.save_clicked), ('Экспорт принятых', self.export_zip)]:
+        for label, fn in [('Живой датасет', self.open_live_dataset), ('Разметка видео', self.open_video_editor), ('Открыть папку', self.open_folder), ('Открыть ZIP', self.open_zip), ('Импорт CardiacUDC', self.import_cardiac), ('Сохранить', self.save_clicked), ('Экспорт принятых', self.export_zip)]:
             btn = QPushButton(label)
             btn.clicked.connect(fn)
             top.addWidget(btn)

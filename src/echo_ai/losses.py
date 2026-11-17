@@ -5,8 +5,12 @@ from torch.nn import functional as F
 
 
 class ForegroundSegmentationLoss(nn.Module):
-    def __init__(self, background_weight=0.1):
+    def __init__(self, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0):
         super().__init__()
+        if perimeter_weight < 0 or connectivity_weight < 0:
+            raise ValueError("Regularization weights must be nonnegative")
+        self.perimeter_weight = perimeter_weight
+        self.connectivity_weight = connectivity_weight
         if not 0 < background_weight <= 1:
             raise ValueError("Вес фона должен быть в (0, 1]")
         self.register_buffer("class_weights", torch.tensor([background_weight, 1., 1., 1., 1.]))
@@ -20,4 +24,28 @@ class ForegroundSegmentationLoss(nn.Module):
         denominator = probabilities.sum(dims) + truth.sum(dims)
         dice = (2 * intersection + 1e-6) / (denominator + 1e-6)
         # Лишние области на фоне увеличивают denominator и ухудшают Dice.
-        return 0.5 * ce + 0.5 * (1 - dice.mean())
+        loss = 0.5 * ce + 0.5 * (1 - dice.mean())
+        if self.perimeter_weight:
+            def perimeter(x):
+                return (x[..., 1:, :] - x[..., :-1, :]).abs().sum((-2,-1)) + (x[..., :, 1:] - x[..., :, :-1]).abs().sum((-2,-1))
+            # Penalize excess relative to annotation, rather than shrinking every contour.
+            excess = (perimeter(probabilities) - perimeter(truth)).clamp_min(0)
+            loss = loss + self.perimeter_weight * (excess / perimeter(truth).clamp_min(16)).mean()
+        if self.connectivity_weight:
+            import cv2
+            import numpy as np
+            # Detached component selection; gradients act on the selected probabilities.
+            # This is an island surrogate, not a differentiable count of components.
+            hard = logits.detach().argmax(1).cpu().numpy()
+            islands = np.zeros(tuple(probabilities.shape), dtype=np.float32)
+            for b in range(len(hard)):
+                for k in range(1,5):
+                    n, labels, stats, _ = cv2.connectedComponentsWithStats((hard[b] == k).astype(np.uint8), 8)
+                    if n > 2:
+                        largest = 1 + stats[1:, cv2.CC_STAT_AREA].argmax()
+                        islands[b,k-1] = (labels != 0) & (labels != largest)
+            selected = torch.as_tensor(islands, device=logits.device)
+            # Do not suppress islands that belong to the annotated target.
+            selected = selected * (1-truth)
+            loss = loss + self.connectivity_weight * (probabilities*selected).sum() / selected.sum().clamp_min(1)
+        return loss
