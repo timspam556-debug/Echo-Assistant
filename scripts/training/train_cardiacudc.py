@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 from echo_ai.models import UNet
 from echo_ai.losses import ForegroundSegmentationLoss
+from evaluation import evaluate_native, selection_score, eligible
 
 
 class ReviewedDataset(Dataset):
@@ -139,6 +140,8 @@ def main():
         args.data = Path(old_config['data']) if args.resume else Path.home()/"Echo Ai"/"dataset"/"cardiacUDC_reviewed"
     if args.resume and old_config.get('loss_version', 1) < 2 and args.connectivity_weight:
         parser.error('Connectivity loss changed: use --checkpoint for a new experiment, not --resume')
+    if args.resume and old_config.get('evaluation_version',0)!=3:
+        parser.error('Evaluation changed: use --checkpoint to start a new experiment')
     start_epoch = int(saved['epoch']) + 1 if args.resume else 1
     if args.resume and args.epochs < start_epoch and not args.check_data:
         parser.error("--epochs должен быть больше сохранённого номера эпохи")
@@ -205,6 +208,10 @@ def main():
             output=model(x)
             assert output.shape==(len(x),5,args.image_size,args.image_size)
             assert torch.isfinite(ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight)(output,y))
+        for name,ds in evaluations.items():
+            result=evaluate_native(model,ds,'cpu',ForegroundSegmentationLoss(args.background_weight,args.perimeter_weight,args.connectivity_weight))
+            if name=='background_validation' and result['empty_frames']!=len(ds):raise ValueError('Nonempty background holdout')
+            print('Checked native evaluation:',name,len(ds))
         print("Data and transferred model: OK. No training, no weights saved.")
         return
     device = args.device
@@ -235,22 +242,14 @@ def main():
         print(f"Resume at epoch {start_epoch}; optimizer restored", flush=True)
     train_loader=DataLoader(train,batch_size=args.batch_size,shuffle=True,num_workers=0,
                             generator=generator)
-    loaders={name:DataLoader(ds,batch_size=args.batch_size,shuffle=False,num_workers=0)
-             for name,ds in evaluations.items()}
     def evaluate():
-        metrics={name:run_epoch(model,loader,device,criterion=criterion,detailed=True)
-                 for name,loader in loaders.items()}
+        metrics={name:evaluate_native(model,ds,device,criterion) for name,ds in evaluations.items()}
         if 'background_validation' in metrics and metrics['background_validation']['empty_frames'] != len(evaluations['background_validation']):
             raise ValueError('Background holdout contains nonempty masks')
         return metrics
-    # Equal domain weighting; background uses false-positive rates, not Dice.
-    def score(metrics):
-        values=[m['mean_dice'] for name,m in metrics.items() if name!='background_validation']
-        if 'background_validation' in metrics:
-            m=metrics['background_validation']
-            values.append(1-(m['fp_frame_rate']+m['fp_pixel_rate'])/2)
-        return float(np.mean(values))
+    score=selection_score
     initial=evaluate()
+    reference=saved.get('selection_reference',initial) if args.resume else initial
     best=score(initial)
     best_epoch=start_epoch-1
     historical=None
@@ -264,20 +263,20 @@ def main():
         model.load_state_dict(historical['model_state_dict'])
         historical_metrics=evaluate()
         model.load_state_dict(saved['model_state_dict'])
-        if score(historical_metrics)>=best:
+        if eligible(historical_metrics,reference) and (not eligible(initial,reference) or score(historical_metrics)>=best):
             best=score(historical_metrics);best_epoch=historical['epoch']
         else:
             historical=None
     run=ROOT/"outputs/training/multiclass"/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     run.mkdir(parents=True,exist_ok=False)
     config={k:str(v) if isinstance(v,Path) else v for k,v in vars(args).items()}
-    config.update(base_channels=base,out_channels=5,selection_rule='mean of domain Dice and background specificity',
-                  loss_version=2, label_mapping='0 background, 1 LV, 2 LA, 3 RA, 4 RV')
+    config.update(base_channels=base,out_channels=5,selection_rule='source-balanced native Dice - 0.1 background FP pixel rate, per-source baseline guard .01',
+                  loss_version=2, evaluation_version=3, label_mapping='0 background, 1 LV, 2 LA, 3 RA, 4 RV')
     (run/'config.json').write_text(json.dumps(config,indent=2),encoding='utf-8')
     (run/'selection.json').write_text(json.dumps(selection,indent=2),encoding='utf-8')
     def checkpoint(epoch,metrics):
         result=dict(epoch=epoch,model_state_dict=model.state_dict(),optimizer_state_dict=optimizer.state_dict(),
-                    config=config,selection=selection,metrics=metrics,val_mean_dice=metrics['validation']['mean_dice'],
+                    config=config,selection=selection,metrics=metrics,selection_reference=reference,val_mean_dice=metrics['validation']['mean_dice'],
                     val_class_dice=metrics['validation']['dice'],best_score=best,best_epoch=best_epoch,
                     loader_rng_state=generator.get_state(),torch_rng_state=torch.get_rng_state())
         if device=='cuda':result['cuda_rng_state']=torch.cuda.get_rng_state_all()
@@ -286,18 +285,19 @@ def main():
         temp=run/(name+'.tmp');torch.save(value,temp);temp.replace(run/name)
     save('best.pt', historical if historical is not None else checkpoint(start_epoch-1,initial))
     print('Results:',run,flush=True)
-    print('Baseline:',json.dumps(initial),flush=True)
+    print('Baseline:',json.dumps({k:{n:v for n,v in m.items() if n!='source_dice'} for k,m in initial.items()}),flush=True)
     with (run/'history.jsonl').open('w',encoding='utf-8') as history:
         def record(epoch,loss,metrics,seconds):
             row=dict(epoch=epoch,train_loss=loss,metrics=metrics,score=score(metrics),seconds=seconds)
             history.write(json.dumps(row)+'\n');history.flush()
-            print(json.dumps(row),flush=True)
+            display={**row,'metrics':{k:{n:v for n,v in m.items() if n!='source_dice'} for k,m in metrics.items()}}
+            print(json.dumps(display),flush=True)
         record(start_epoch-1,None,initial,0)
         for epoch in range(start_epoch,args.epochs+1):
             started=time.perf_counter()
             train_loss,_=run_epoch(model,train_loader,device,optimizer,criterion)
             metrics=evaluate();current=score(metrics)
-            improved=current>best
+            improved=eligible(metrics,reference) and current>best
             if improved:best=current;best_epoch=epoch
             value=checkpoint(epoch,metrics)
             save('last.pt',value)

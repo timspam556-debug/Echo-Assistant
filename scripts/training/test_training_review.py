@@ -28,4 +28,38 @@ class ReviewRegression(unittest.TestCase):
         self.assertEqual(bad['fp_pixel_rate'],1)
         self.assertEqual(bad['fp_frame_rate'],1)
 
+class NativeEvaluationRegression(unittest.TestCase):
+    def test_background_cannot_buy_segmentation_collapse(self):
+        from evaluation import eligible, selection_score
+        def metrics(dice,fp):
+            return {'validation':{'mean_dice':dice,'source_dice':{'a':dice}},
+                    'background_validation':{'fp_pixel_rate':fp}}
+        before=metrics(.86,1/(3*256*256));after=metrics(.70,0)
+        self.assertFalse(eligible(after,before))
+        self.assertLess(selection_score(after),selection_score(before))
+        # One source must not collapse behind a better mean.
+        after=metrics(.9,0);after['validation']['source_dice']={'a':.5}
+        self.assertFalse(eligible(after,before))
+
+    def test_native_evaluation_matches_gui_and_ignores_padding(self):
+        import tempfile, numpy as np
+        from pathlib import Path
+        from train_cardiacudc import ReviewedDataset
+        from evaluation import evaluate_native
+        from echo_ai.gui.inference import Segmenter
+        class Dummy(torch.nn.Module):
+            def forward(self,x):
+                z=torch.full((len(x),5,8,8),-10.)
+                z[:,0]=2;z[:,1,:2]=20;z[:,1,6:]=20
+                return z
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);np.savez(root/'sample.npz',image=np.zeros((4,8),np.uint8),mask=np.zeros((4,8),np.uint8))
+            ds=ReviewedDataset.__new__(ReviewedDataset);ds.root=root;ds.size=8
+            ds.rows=[{'sample_path':'sample.npz','domain':'a'}]
+            m=evaluate_native(Dummy(),ds,'cpu',ForegroundSegmentationLoss())
+            self.assertEqual(m['fp_pixel_rate'],0)
+            self.assertEqual(m['mean_dice'],1)
+            segmenter=Segmenter.__new__(Segmenter);segmenter.size=8;segmenter.threshold=.5;segmenter.model=Dummy()
+            self.assertFalse(segmenter.predict(np.zeros((4,8),np.uint8)).any())
+
 if __name__=='__main__':unittest.main()
