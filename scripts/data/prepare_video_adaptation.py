@@ -29,7 +29,8 @@ def main():
     if r['status']!='accepted':continue
     index=int(key);cap.set(cv2.CAP_PROP_POS_FRAMES,index);ok,bgr=cap.read();assert ok
     image=cv2.cvtColor(bgr,cv2.COLOR_BGR2GRAY)
-    mp=p.parent/'masks'/f'{index:06d}.png'
+    mp=(p.parent/r.get('mask_file',f'masks/{index:06d}.png')).resolve()
+    if not mp.is_relative_to(p.parent.resolve()):raise ValueError('Mask outside project')
     with Image.open(mp) as im:mask=np.asarray(im).copy()
     assert image.shape==mask.shape and np.isin(mask,range(5)).all()
     if not mask.any() and not r.get('empty_confirmed'):raise ValueError('Unconfirmed empty annotation')

@@ -178,14 +178,14 @@ class Canvas(QWidget):
         self.update()
 
     def undo(self):
-        if self.history:
+        if self.mask is not None and self.history:
             self.redo_stack.append(self.mask.copy())
             self.mask = self.history.pop()
             self.changed.emit()
             self.update()
 
     def redo(self):
-        if self.redo_stack:
+        if self.mask is not None and self.redo_stack:
             self.history.append(self.mask.copy())
             self.mask = self.redo_stack.pop()
             self.changed.emit()

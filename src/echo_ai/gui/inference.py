@@ -44,9 +44,10 @@ class Segmenter:
             if not torch.isfinite(logits).all():
                 raise ValueError("Модель вернула NaN/Inf")
             binary = logits.shape[1] == 1
-            values = logits[:, 0].sigmoid() if binary else logits.argmax(1).float()
-        values = values[:, dh//2:dh//2+nh, dw//2:dw//2+nw][None]
-        values = F.interpolate(values, size=(h, w), mode="nearest")[0, 0].numpy()
+            # Resize continuous class scores before discretization, not integer labels.
+            scores = logits[:, :, dh//2:dh//2+nh, dw//2:dw//2+nw]
+            scores = F.interpolate(scores, size=(h, w), mode="bilinear", align_corners=False)
+            values = scores[:, 0].sigmoid()[0].numpy() if binary else scores.argmax(1)[0].numpy()
         mask = (values > self.threshold).astype(np.uint8) if binary else values.astype(np.uint8)
         if return_probabilities:
             return {"mask": mask, "probabilities": values if binary else None}

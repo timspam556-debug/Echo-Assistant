@@ -246,7 +246,7 @@ class VideoEditor(QMainWindow):
         if not cap.isOpened():raise ValueError('Видео не открывается')
         if self.cap:self.cap.release()
         self.cap=cap;self.state=state;self.project=path.parent;self.selected=None;self.selected_image=None;self.dirty=False
-        self.canvas.image=None;self.canvas.mask=None;self.canvas.update();self.target.setText('Кадр разметки не выбран')
+        self.canvas.image=None;self.canvas.mask=None;self.canvas.history.clear();self.canvas.redo_stack.clear();self.canvas.update();self.target.setText('Кадр разметки не выбран')
         self.slider.blockSignals(True);self.slider.setRange(0,state['frames']-1);self.slider.blockSignals(False)
         self.seek(0);self.refresh()
 
@@ -288,6 +288,12 @@ class VideoEditor(QMainWindow):
         if mask_path.exists():
             with Image.open(mask_path) as im:mask=np.asarray(im).copy()
             if mask.shape!=rgb.shape[:2] or not np.isin(mask,range(5)).all():raise ValueError('Некорректная маска')
+        record=self.state['records'].get(str(index), {})
+        if record.get('mask_file'):
+            candidate=(self.project/record['mask_file']).resolve()
+            if not candidate.is_relative_to(self.project.resolve()):raise ValueError('Mask outside project')
+            with Image.open(candidate) as im:mask=np.asarray(im).copy()
+            if mask.shape!=rgb.shape[:2] or not np.isin(mask,range(5)).all():raise ValueError('Invalid mask')
         self.selected=index;self.selected_image=rgb;self.canvas.set_data(Image.fromarray(rgb),mask)
         record=self.state['records'].setdefault(str(index),dict(status='unreviewed',empty_confirmed=False))
         self.background.setChecked(record.get('empty_confirmed',False));self.dirty=True;self.save_current()
@@ -306,9 +312,19 @@ class VideoEditor(QMainWindow):
     def save_current(self):
         if self.project is None or self.selected is None:return
         if self.dirty:
-            p=self.project/'masks'/f'{self.selected:06d}.png';pending=p.with_suffix('.png.tmp')
-            Image.fromarray(self.canvas.mask).save(pending,format='PNG');pending.replace(p)
-            atomic_json(self.project/'project.json',self.state);self.dirty=False
+            # Immutable revision: project.json is the single commit point.
+            import uuid
+            p=self.project/'masks'/f'{self.selected:06d}_{uuid.uuid4().hex}.png'
+            Image.fromarray(self.canvas.mask).save(p,format='PNG')
+            record=self.state['records'][str(self.selected)]
+            previous=record.get('mask_file')
+            record['mask_file']=p.relative_to(self.project).as_posix()
+            try:atomic_json(self.project/'project.json',self.state)
+            except Exception:
+                if previous is None:record.pop('mask_file',None)
+                else:record['mask_file']=previous
+                raise
+            self.dirty=False
         self.refresh()
 
     @guarded
@@ -353,7 +369,9 @@ class VideoEditor(QMainWindow):
             with zipfile.ZipFile(pending,'w',zipfile.ZIP_DEFLATED) as z:
                 for index,r in sorted(accepted):
                     rgb=self.decode(index)
-                    with Image.open(self.project/'masks'/f'{index:06d}.png') as im:mask=np.asarray(im).copy()
+                    mask_path=(self.project/r.get('mask_file',f'masks/{index:06d}.png')).resolve()
+                    if not mask_path.is_relative_to(self.project.resolve()):raise ValueError('Mask outside project')
+                    with Image.open(mask_path) as im:mask=np.asarray(im).copy()
                     if mask.shape!=rgb.shape[:2] or not np.isin(mask,range(5)).all():raise ValueError('Некорректная маска при экспорте')
                     if not mask.any() and not r.get('empty_confirmed'):raise ValueError('Пустой кадр не подтверждён')
                     name=f'{self.state["video_sha256"][:16]}_frame_{index:06d}'
