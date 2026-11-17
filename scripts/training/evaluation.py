@@ -46,10 +46,10 @@ def selection_score(metrics):
     return metrics['validation']['mean_dice'] - .1*metrics.get('background_validation',{}).get('fp_pixel_rate',0)
 
 
-def eligible(metrics,reference):
+def eligible(metrics,reference,background_limit=1.0):
     # A source cannot lose more than one Dice percentage point vs starting weights.
     for name,value in reference['validation']['source_dice'].items():
         if metrics['validation']['source_dice'].get(name,-1)<value-.01:return False
     if 'background_validation' in reference:
-        if metrics['background_validation']['fp_pixel_rate']>reference['background_validation']['fp_pixel_rate']+.002:return False
+        if metrics['background_validation']['fp_pixel_rate']>min(background_limit,reference['background_validation']['fp_pixel_rate']+.002):return False
     return True

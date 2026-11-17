@@ -22,8 +22,11 @@ from evaluation import evaluate_native, selection_score, eligible
 
 
 class ReviewedDataset(Dataset):
-    def __init__(self, root, split, size):
+    def __init__(self, root, split, size, rotate180_prob=0.0):
         self.root, self.size = root.resolve(), size
+        if not 0 <= rotate180_prob <= 1:raise ValueError('rotate180 probability must be in [0,1]')
+        if split != 'training' and rotate180_prob:raise ValueError('Augmentation is training only')
+        self.rotate180_prob = rotate180_prob
         with (root / f"{split}.csv").open(encoding="utf-8-sig", newline="") as f:
             self.rows = list(csv.DictReader(f))
         if not self.rows:
@@ -50,6 +53,9 @@ class ReviewedDataset(Dataset):
             raise ValueError("Некорректные размеры/значения изображения")
         if not np.isin(mask, range(5)).all():
             raise ValueError("Ожидались классы 0..4")
+        if self.rotate180_prob and torch.rand(()).item() < self.rotate180_prob:
+            image = np.rot90(image, 2).copy()
+            mask = np.rot90(mask, 2).copy()
         image = (image-image.min()) / max(float(image.max()-image.min()), 1e-8)
         x = torch.from_numpy(image.copy())[None, None]
         y = torch.from_numpy(mask.astype(np.float32))[None, None]
@@ -138,12 +144,14 @@ def main():
     parser.add_argument("--background-weight", type=float, default=None)
     parser.add_argument("--perimeter-weight", type=float, default=None)
     parser.add_argument("--connectivity-weight", type=float, default=None)
+    parser.add_argument("--rotate180-prob", type=float, default=None)
+    parser.add_argument("--background-fp-limit", type=float, default=None)
     parser.add_argument("--check-data", action="store_true")
     args = parser.parse_args()
     source_path = args.resume or args.checkpoint
     saved = torch.load(source_path, map_location="cpu", weights_only=True)
     old_config = saved.get("config", {})
-    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0)
+    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0, rotate180_prob=0.0, background_fp_limit=1.0)
     for name, default in defaults.items():
         value = getattr(args, name)
         inherited = old_config.get(name, default) if args.resume else default
@@ -163,9 +171,11 @@ def main():
         parser.error("Некорректные параметры")
     if not 0 < args.background_weight <= 1:
         parser.error("background-weight должен быть в (0, 1]")
+    if not 0<=args.rotate180_prob<=1 or not 0<=args.background_fp_limit<=1:
+        parser.error('rotate180-prob and background-fp-limit must be in [0,1]')
     torch.set_num_threads(args.threads)
     random.seed(42); np.random.seed(42); torch.manual_seed(42)
-    train = ReviewedDataset(args.data, "training", args.image_size)
+    train = ReviewedDataset(args.data, "training", args.image_size, args.rotate180_prob)
     val = ReviewedDataset(args.data, "validation", args.image_size)
     if train.patients & val.patients:
         raise ValueError("Пересечение пациентов между train и validation")
@@ -262,6 +272,7 @@ def main():
             raise ValueError('Background holdout contains nonempty masks')
         return metrics
     score=selection_score
+    def allowed(metrics,baseline):return eligible(metrics,baseline,args.background_fp_limit)
     initial=evaluate()
     reference=saved.get('selection_reference',initial) if args.resume else initial
     best=score(initial)
@@ -277,7 +288,7 @@ def main():
         model.load_state_dict(historical['model_state_dict'])
         historical_metrics=evaluate()
         model.load_state_dict(saved['model_state_dict'])
-        if eligible(historical_metrics,reference) and (not eligible(initial,reference) or score(historical_metrics)>=best):
+        if allowed(historical_metrics,reference) and (not allowed(initial,reference) or score(historical_metrics)>=best):
             best=score(historical_metrics);best_epoch=historical['epoch']
         else:
             historical=None
@@ -309,7 +320,7 @@ def main():
             started=time.perf_counter()
             train_loss,_=run_epoch(model,train_loader,device,optimizer,criterion)
             metrics=evaluate();current=score(metrics)
-            improved=eligible(metrics,reference) and current>best
+            improved=allowed(metrics,reference) and current>best
             if improved:best=current;best_epoch=epoch
             value=checkpoint(epoch,metrics)
             save('last.pt',value)
