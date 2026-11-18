@@ -146,12 +146,13 @@ def main():
     parser.add_argument("--connectivity-weight", type=float, default=None)
     parser.add_argument("--rotate180-prob", type=float, default=None)
     parser.add_argument("--background-fp-limit", type=float, default=None)
+    parser.add_argument("--class-confusion-multiplier", type=float, default=None)
     parser.add_argument("--check-data", action="store_true")
     args = parser.parse_args()
     source_path = args.resume or args.checkpoint
     saved = torch.load(source_path, map_location="cpu", weights_only=True)
     old_config = saved.get("config", {})
-    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0, rotate180_prob=0.0, background_fp_limit=1.0)
+    defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0, rotate180_prob=0.0, background_fp_limit=1.0, class_confusion_multiplier=1.0)
     for name, default in defaults.items():
         value = getattr(args, name)
         inherited = old_config.get(name, default) if args.resume else default
@@ -173,6 +174,8 @@ def main():
         parser.error("background-weight должен быть в (0, 1]")
     if not 0<=args.rotate180_prob<=1 or not 0<=args.background_fp_limit<=1:
         parser.error('rotate180-prob and background-fp-limit must be in [0,1]')
+    if not np.isfinite(args.class_confusion_multiplier) or args.class_confusion_multiplier<1:
+        parser.error('class-confusion-multiplier must be finite and >= 1')
     torch.set_num_threads(args.threads)
     random.seed(42); np.random.seed(42); torch.manual_seed(42)
     train = ReviewedDataset(args.data, "training", args.image_size, args.rotate180_prob)
@@ -231,9 +234,9 @@ def main():
             x,y=next(iter(DataLoader(val,batch_size=2)))
             output=model(x)
             assert output.shape==(len(x),5,args.image_size,args.image_size)
-            assert torch.isfinite(ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight)(output,y))
+            assert torch.isfinite(ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight, args.class_confusion_multiplier)(output,y))
         for name,ds in evaluations.items():
-            result=evaluate_native(model,ds,'cpu',ForegroundSegmentationLoss(args.background_weight,args.perimeter_weight,args.connectivity_weight))
+            result=evaluate_native(model,ds,'cpu',ForegroundSegmentationLoss(args.background_weight,args.perimeter_weight,args.connectivity_weight,args.class_confusion_multiplier))
             if name=='background_validation' and result['empty_frames']!=len(ds):raise ValueError('Nonempty background holdout')
             print('Checked native evaluation:',name,len(ds))
         print("Data and transferred model: OK. No training, no weights saved.")
@@ -242,7 +245,7 @@ def main():
     if device == "auto": device="cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda" and not torch.cuda.is_available(): parser.error("CUDA недоступна")
     model.to(device)
-    criterion = ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight).to(device)
+    criterion = ForegroundSegmentationLoss(args.background_weight, args.perimeter_weight, args.connectivity_weight, args.class_confusion_multiplier).to(device)
     optimizer=torch.optim.Adam([
         {"params": [p for n,p in model.named_parameters() if not n.startswith("out.")], "lr": args.lr},
         {"params": model.out.parameters(), "lr": args.head_lr}])

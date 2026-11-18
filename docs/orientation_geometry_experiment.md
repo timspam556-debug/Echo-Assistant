@@ -17,3 +17,9 @@ Read-only checks: ./scripts/training/run_orientation_experiment.cmd --check-data
 Tests: python scripts/training/test_orientation_experiment.py
 Preparation: python scripts/data/prepare_orientation_mixed.py --review REVIEW_FOLDER --output NEW_FOLDER --background-source PREVIOUS_DATASET --draft-weight 0.85
 The launchers use an immutable snapshot of data. Further edits in my_annotations_review require preparing a new snapshot.
+
+## Chamber-class experiment update
+run_centres_experiment.cmd now starts from the trained orientation experiment best.pt (epoch 1), stored as starting_points/class_confusion_orientation_bfa2b1d4.pt, and freezes its orientation head. It trains segmentation, centre supervision, and --class-confusion-multiplier 2. Draft weight remains 0.85.
+The CE term decomposes as foreground/background presence plus conditional choice among chambers. For foreground targets, conditional chamber CE gets weight 2, while presence CE and background targets retain their original weights. The complete loss is not globally doubled: Dice, centres, perimeter and connectivity weights are unchanged. No argmax gate is used. Compare multiplier 1 and 2 from identical starting weights for an isolated test. No training is automatically started.
+
+Isolated class-confusion run: ./scripts/training/run_class_confusion.cmd. Same learned orientation frozen, centre penalty 0, confusion multiplier 2. For its control use the same command with --class-confusion-multiplier 1; the last argument overrides the launcher default. Compare from the identical immutable starting weights and dataset.

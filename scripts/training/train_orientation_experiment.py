@@ -156,6 +156,8 @@ def main():
     p.add_argument('--orientation-lr', type=float, default=1e-3)
     p.add_argument('--train-segmentation', action='store_true')
     p.add_argument('--centres-weight', type=float, default=0)
+    p.add_argument('--class-confusion-multiplier', type=float, default=1.0)
+    p.add_argument('--freeze-orientation', action='store_true')
     p.add_argument('--check-data', action='store_true')
     args = p.parse_args()
     if min(args.epochs, args.threads, args.batch_size) < 1 or min(args.lr, args.orientation_lr) <= 0:
@@ -164,6 +166,12 @@ def main():
         p.error('Invalid weights')
     if args.centres_weight and not args.train_segmentation:
         p.error('--centres-weight requires --train-segmentation')
+    if not np.isfinite(args.class_confusion_multiplier) or args.class_confusion_multiplier<1:
+        p.error('class-confusion-multiplier must be finite and >= 1')
+    if args.class_confusion_multiplier != 1 and not args.train_segmentation:
+        p.error('Class confusion penalty requires --train-segmentation')
+    if args.freeze_orientation and not args.train_segmentation:
+        p.error('Nothing to train: frozen orientation requires --train-segmentation')
     torch.set_num_threads(args.threads)
     torch.manual_seed(42)
     np.random.seed(42)
@@ -185,6 +193,9 @@ def main():
     orienter = OrientationNet()
     if 'orientation_state_dict' in saved:
         orienter.load_state_dict(saved['orientation_state_dict'], strict=True)
+    elif args.freeze_orientation:
+        p.error('Frozen orientation requires a trained orientation checkpoint')
+    orienter.requires_grad_(not args.freeze_orientation)
     datasets = load_data(args.data, size)
     validation = datasets['validation']
     background = datasets.get('background_validation')
@@ -202,14 +213,14 @@ def main():
         return
     # The default experiment trains orientation only; segmentation weights stay frozen.
     segmenter.requires_grad_(args.train_segmentation)
-    params = [dict(params=orienter.parameters(), lr=args.orientation_lr)]
+    params = [] if args.freeze_orientation else [dict(params=orienter.parameters(), lr=args.orientation_lr)]
     if args.train_segmentation:
         params.append(dict(params=segmenter.parameters(), lr=args.lr))
     optimizer = torch.optim.Adam(params)
     generator = torch.Generator().manual_seed(42)
     loader = DataLoader(OrientationTrainingData(datasets['training']), batch_size=args.batch_size, shuffle=True,
                         num_workers=0, generator=generator)
-    criterion = ForegroundSegmentationLoss(.1)
+    criterion = ForegroundSegmentationLoss(.1, class_confusion_multiplier=args.class_confusion_multiplier)
     run = ROOT / 'outputs/training/experiments' / ('orientation_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
     run.mkdir(parents=True, exist_ok=False)
     config = {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()}
@@ -237,7 +248,7 @@ def main():
         history.flush()
         for epoch in range(1,args.epochs+1):
             start=time.perf_counter()
-            orienter.train()
+            orienter.train(not args.freeze_orientation)
             segmenter.train(args.train_segmentation)
             total=count=0
             for x,y,reference,annotation_weight in loader:

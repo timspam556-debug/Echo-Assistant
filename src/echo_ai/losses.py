@@ -1,12 +1,31 @@
 """Ошибка сегментации с малым весом фона и Dice только для камер."""
+import math
 import torch
 from torch import nn
 from torch.nn import functional as F
 
 
+def foreground_classification_loss(logits, target, class_weights, multiplier=1.0):
+    """CE = heart/background CE + conditional chamber CE.
+
+    Scale only the conditional chamber component at foreground target pixels.
+    The background-logit gradient is unchanged; there is no argmax-based escape.
+    """
+    ce = F.cross_entropy(logits, target, weight=class_weights)
+    if multiplier == 1:
+        return ce
+    conditional = F.cross_entropy(logits[:, 1:], (target - 1).clamp_min(0), reduction='none')
+    pixel_weights = class_weights[target]
+    extra = (conditional * (target > 0) * pixel_weights).sum() / pixel_weights.sum()
+    return ce + (multiplier - 1) * extra
+
+
 class ForegroundSegmentationLoss(nn.Module):
-    def __init__(self, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0):
+    def __init__(self, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0, class_confusion_multiplier=1.0):
         super().__init__()
+        if not math.isfinite(class_confusion_multiplier) or class_confusion_multiplier < 1:
+            raise ValueError("class-confusion-multiplier must be finite and >= 1")
+        self.class_confusion_multiplier = class_confusion_multiplier
         if perimeter_weight < 0 or connectivity_weight < 0:
             raise ValueError("Regularization weights must be nonnegative")
         self.perimeter_weight = perimeter_weight
@@ -16,7 +35,7 @@ class ForegroundSegmentationLoss(nn.Module):
         self.register_buffer("class_weights", torch.tensor([background_weight, 1., 1., 1., 1.]))
 
     def forward(self, logits, target):
-        ce = F.cross_entropy(logits, target, weight=self.class_weights)
+        ce = foreground_classification_loss(logits, target, self.class_weights, self.class_confusion_multiplier)
         probabilities = logits.softmax(dim=1)[:, 1:]
         truth = F.one_hot(target, num_classes=5).permute(0, 3, 1, 2)[:, 1:].to(logits.dtype)
         dims = (0, 2, 3)

@@ -92,4 +92,38 @@ class RotationRegression(unittest.TestCase):
         candidate['background_validation']['fp_pixel_rate']=.0299
         self.assertTrue(eligible(candidate,reference,.03))
 
+
+class ClassConfusionRegression(unittest.TestCase):
+    def test_default_matches_legacy_ce(self):
+        from echo_ai.losses import foreground_classification_loss
+        from torch.nn import functional as F
+        x=torch.randn(2,5,8,8);y=torch.randint(0,5,(2,8,8))
+        weights=torch.tensor([.1,1.,1.,1.,1.])
+        self.assertTrue(torch.equal(foreground_classification_loss(x,y,weights,1),F.cross_entropy(x,y,weight=weights)))
+
+    def test_chamber_confusion_component_is_doubled(self):
+        from echo_ai.losses import foreground_classification_loss
+        x=torch.tensor([-50.,0.,6.,-50.,-50.]).reshape(1,5,1,1)
+        y=torch.ones(1,1,1,dtype=torch.long);weights=torch.tensor([.1,1.,1.,1.,1.])
+        normal=foreground_classification_loss(x,y,weights,1)
+        stronger=foreground_classification_loss(x,y,weights,2)
+        self.assertAlmostEqual(float(stronger),2*float(normal),places=5)
+        self.assertEqual(float(foreground_classification_loss(x,torch.zeros_like(y),weights,2)),float(foreground_classification_loss(x,torch.zeros_like(y),weights,1)))
+
+    def test_background_gradient_unchanged_and_true_class_gradient_stronger(self):
+        from echo_ai.losses import foreground_classification_loss
+        y=torch.ones(1,1,1,dtype=torch.long);weights=torch.tensor([.1,1.,1.,1.,1.])
+        gradients=[]
+        for multiplier in (1,2):
+            x=torch.tensor([3.,0.,5.,1.,1.]).reshape(1,5,1,1).requires_grad_()
+            loss=foreground_classification_loss(x,y,weights,multiplier);loss.backward()
+            self.assertTrue(torch.isfinite(x.grad).all());gradients.append(x.grad.flatten())
+        self.assertAlmostEqual(float(gradients[0][0]),float(gradients[1][0]),places=6)
+        self.assertLess(float(gradients[1][1]),float(gradients[0][1]))
+        self.assertGreater(float(gradients[1][2]),float(gradients[0][2]))
+
+    def test_invalid_multiplier(self):
+        for value in (0,.5,float('nan'),float('inf')):
+            with self.assertRaises(ValueError):ForegroundSegmentationLoss(class_confusion_multiplier=value)
+
 if __name__=='__main__':unittest.main()
