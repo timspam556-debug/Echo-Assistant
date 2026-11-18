@@ -14,6 +14,8 @@ GUI: видео и снимки, последовательности NIfTI и �
 маски и метки, калибровка, расстояния и площади, сохранение работы и эталоны EchoNet.
 См. [руководство GUI](docs/GUI.md).
 
+Просмотр видео с ConvLSTM и исходного CardiacUDC прямо из `.z01`–`.z06`: `python echo_sequence_viewer.py`. [Инструкция](docs/SEQUENCE_VIEWER.md).
+
 ## Структура
 
 ```text

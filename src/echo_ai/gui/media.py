@@ -118,6 +118,21 @@ class Media:
             return self.array[index].copy()
         return self.array.copy()
 
+    @property
+    def is_sequence(self):
+        return self.cap is not None or (self.nii is not None and len(self.nii.shape)==3) or getattr(self,'multiframe',False)
+
+    def context(self,index,length):
+        if not 0<=index<self.count or length<1:raise ValueError('Invalid causal window')
+        if not self.is_sequence and length>1:raise ValueError('Нужна последовательность, не отдельный снимок')
+        indices=[max(0,t) for t in range(index-length+1,index+1)]
+        frames={t:self.frame(t) for t in sorted(set(indices))}
+        return [frames[t].copy() for t in indices]
+
+    def label_frame(self,index):
+        if index!=0 or self.mask is None or not self.mask.any():return None
+        result=self.mask.copy();result.setflags(write=False);return result
+
     def close(self):
         if self.cap is not None:
             self.cap.release()

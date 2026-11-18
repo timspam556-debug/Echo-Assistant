@@ -19,16 +19,25 @@ from .echonet import load_tracings
 class PredictionJob(QThread):
     result = Signal(object, object)
     failed = Signal(str)
-    def __init__(self, path, segmenter, image, parent):
+    def __init__(self, path, segmenter, image, parent, media=None, index=None):
         super().__init__(parent)
         self.path, self.segmenter, self.image = path, segmenter, image.copy()
+        self.media, self.index = media, index
 
     def run(self):
         try:
             from .inference import Segmenter
-            if self.segmenter is None or self.segmenter.path != str(Path(self.path).resolve()):
+            stat=Path(self.path).stat()
+            if (self.segmenter is None or self.segmenter.path != str(Path(self.path).resolve())
+                    or getattr(self.segmenter,'signature',None)!=(stat.st_size,stat.st_mtime_ns)):
                 self.segmenter = Segmenter(self.path)
-            self.result.emit(self.segmenter.predict(self.image, return_probabilities=True), self.segmenter)
+            if self.segmenter.temporal:
+                if self.media is None:raise ValueError('Для ConvLSTM откройте последовательность')
+                frames=self.media.context(self.index,self.segmenter.sequence_length)
+                result=self.segmenter.predict_sequence(frames,return_probabilities=True)
+                result['context_indices']=[max(0,t) for t in range(self.index-self.segmenter.sequence_length+1,self.index+1)]
+            else:result=self.segmenter.predict(self.image,return_probabilities=True)
+            self.result.emit(result, self.segmenter)
         except Exception as exc:
             self.failed.emit(str(exc))
 
@@ -74,6 +83,7 @@ class Window(QMainWindow):
         main = QVBoxLayout(central)
         top = QHBoxLayout()
         self.open_button = self.button("Открыть файл", self.open_file, top)
+        self.button("Видео / ConvLSTM / архив", self.open_sequence_viewer, top)
         self.button("Открыть работу…", self.load_session, top)
         self.models = QComboBox()
         self.models.setMinimumWidth(260)
@@ -279,9 +289,16 @@ class Window(QMainWindow):
                             "action": action, "frame": self.index, **details})
 
     def scan_models(self):
-        for folder in ("models", "outputs/training/binary", "outputs/training/multiclass"):
+        for folder in ("models", "outputs/training/binary", "outputs/training/multiclass", "outputs/training/experiments", "outputs/training/temporal"):
             for p in sorted((self.root/folder).rglob("*.pt")):
                 self.models.addItem(str(p.relative_to(self.root)), str(p))
+
+    def open_sequence_viewer(self,path=None):
+        from .sequence_viewer import SequenceViewer
+        if not hasattr(self,'sequence_window'):
+            self.sequence_window=SequenceViewer(self.root)
+        self.sequence_window.show();self.sequence_window.raise_()
+        if isinstance(path,(str,Path)):self.sequence_window.open_source(path)
 
     def add_model(self):
         name, _ = QFileDialog.getOpenFileName(self, "Выберите доверенный checkpoint U-Net", str(self.root), "PyTorch (*.pt *.pth)")
@@ -310,8 +327,12 @@ class Window(QMainWindow):
             name = path_override
         else:
             name, _ = QFileDialog.getOpenFileName(self, "Открыть исследование", str(self.root),
-                "Поддерживаемые (*.mp4 *.avi *.mov *.mkv *.webm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.nii *.nii.gz *.npz *.dcm *.dicom)")
+                "Поддерживаемые (*.mp4 *.avi *.mov *.mkv *.webm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.nii *.nii.gz *.npz *.dcm *.dicom *.z?? *.change2zip *.zip)")
         if not name:
+            return
+        from .archive_media import is_archive
+        if is_archive(name):
+            self.open_sequence_viewer(name)
             return
         axis = 2
         if axis_override is not None:
@@ -658,6 +679,8 @@ class Window(QMainWindow):
         info = self.canvas.state.get("model")
         if info:
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
+            if info.get('temporal'):
+                result.append(f"ConvLSTM: окно {info['sequence_length']}; кадры {info.get('context_indices',[])}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
         if reference is not None:
@@ -817,10 +840,10 @@ class Window(QMainWindow):
         self.threshold.setEnabled(False)
         self.threshold_slider.setEnabled(False)
         for widget in (self.canvas, self.open_button, self.predict_button, self.slider, self.frame_number,
-                       self.start, self.end, self.phase, self.view):
+                       self.start, self.end, self.phase, self.view, self.models):
             widget.setEnabled(False)
         self.statusBar().showMessage("Загрузка / сегментация в отдельном потоке…")
-        self.job = PredictionJob(path, self.segmenter, self.canvas.image, self)
+        self.job = PredictionJob(path, self.segmenter, self.canvas.image, self, media=self.media, index=self.index)
         self.job.result.connect(self.predicted)
         self.job.failed.connect(self.error)
         self.job.finished.connect(self.prediction_finished)
@@ -839,6 +862,7 @@ class Window(QMainWindow):
         self.canvas.state["mask"] = result["mask"]
         self.canvas.state["threshold"] = segmenter.threshold
         self.canvas.state["model"] = segmenter.info.copy()
+        if 'context_indices' in result:self.canvas.state['model']['context_indices']=result['context_indices']
         self.canvas.state["edited"] = False
         self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.log("segmentation", model=segmenter.info)
@@ -847,7 +871,7 @@ class Window(QMainWindow):
     def prediction_finished(self):
         self.busy = False
         for widget in (self.canvas, self.open_button, self.predict_button, self.slider, self.frame_number,
-                       self.start, self.end, self.phase, self.view):
+                       self.start, self.end, self.phase, self.view, self.models):
             widget.setEnabled(True)
         self.statusBar().showMessage("Готово · результат требует проверки врачом")
         self.job.deleteLater()

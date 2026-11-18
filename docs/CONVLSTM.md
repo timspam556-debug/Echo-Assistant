@@ -61,13 +61,15 @@ Here 40 is the final total epoch, not an extra 40.
 
 ## Inspect temporal results
 
-A temporal checkpoint cannot be opened as an ordinary still-image model: the GUI now explicitly rejects that attempt rather than silently discarding ConvLSTM. Use the evaluator to export native masks and comparison images (source image, single-frame prediction, temporal prediction, supplied mask):
+Use `python echo_sequence_viewer.py` for causal video/NIfTI inference and direct multipart CardiacUDC browsing. Select a temporal checkpoint and a sequence; the GUI uses its configured history window and offers single/repeated-frame controls. See [viewer instructions](SEQUENCE_VIEWER.md). An isolated still image cannot supply history for a multi-frame checkpoint. The main GUI and video annotation editor also support real causal windows.
+
+The evaluator can export native masks and comparison images (source image, single-frame prediction, temporal prediction, supplied mask):
 
 ```powershell
 python scripts/training/train_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --checkpoint "FULL_PATH_TO_BEST.pt" --eval-only --export-dir "C:\Users\username\Documents\ChatGPT\ML\temporal_review" --threads 5
 ```
 
-The export directory must be new. Pillow (already used by the dataset editor) is required only for PNG exports. Stateful video/GUI integration is a later step; the trained model consumes a full causal window per prediction.
+The export directory must be new. Pillow (already used by the dataset editor) is required only for PNG exports. The GUI and evaluator both consume a full causal window per prediction, resetting state between windows.
 
 ## Architecture reference
 

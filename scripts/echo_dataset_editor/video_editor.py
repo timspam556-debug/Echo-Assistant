@@ -61,10 +61,18 @@ class VideoEditor(QMainWindow):
         self.live_window = LiveDataset()
         self.live_window.show()
 
+    def open_sequence_viewer(self):
+        import sys
+        repo=Path(__file__).resolve().parents[2]
+        if str(repo/'src') not in sys.path:sys.path.insert(0,str(repo/'src'))
+        from echo_ai.gui.sequence_viewer import SequenceViewer
+        if not hasattr(self,'sequence_window'):self.sequence_window=SequenceViewer(repo)
+        self.sequence_window.show();self.sequence_window.raise_()
+
     def setup(self):
         root = QWidget(); self.setCentralWidget(root); layout = QVBoxLayout(root)
         top = QHBoxLayout()
-        for name, fn in [('Живой датасет', self.open_live_dataset), ('Открыть видео / новый проект', self.new_project), ('Продолжить проект', self.open_project),
+        for name, fn in [('Просмотр последовательностей', self.open_sequence_viewer), ('Живой датасет', self.open_live_dataset), ('Открыть видео / новый проект', self.new_project), ('Продолжить проект', self.open_project),
                          ('Предложить кадры', self.suggest_frames), ('Сохранить', self.save_clicked), ('Экспорт принятых', self.export)]:
             b = QPushButton(name); b.clicked.connect(fn); top.addWidget(b)
         layout.addLayout(top)
@@ -94,7 +102,7 @@ class VideoEditor(QMainWindow):
         repo=Path(__file__).resolve().parents[2]
         default=repo/'outputs/training/multiclass/20261116_203239_381600/best.pt'
         paths=[default] if default.is_file() else []
-        for branch in ['outputs/training/multiclass','outputs/training/experiments','models']:
+        for branch in ['outputs/training/multiclass','outputs/training/experiments','outputs/training/temporal','models']:
             paths.extend(p for p in sorted((repo/branch).rglob('best.pt')) if p not in paths)
         for p in paths:self.model_picker.addItem(p.parent.name+' / best.pt',str(p))
         modelbar.addWidget(self.model_picker,1)
@@ -137,7 +145,7 @@ class VideoEditor(QMainWindow):
         self.timer.stop();self.save_current()
         from annotation_prediction import PredictionWorker
         self.prediction_context=(self.project,self.selected,str(path))
-        worker=PredictionWorker(path,self.selected_image,self)
+        worker=PredictionWorker(path,self.selected_image,self,video_path=self.state['video'],frame_index=self.selected)
         self.prediction_worker=worker
         worker.predicted.connect(self.apply_prediction)
         worker.failed.connect(self.prediction_error)
