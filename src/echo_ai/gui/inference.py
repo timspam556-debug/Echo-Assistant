@@ -12,6 +12,8 @@ class Segmenter:
         torch.set_num_threads(2)
         self.path = str(Path(path).resolve())
         saved = torch.load(path, map_location="cpu", weights_only=True)
+        if saved.get('config',{}).get('architecture') == 'unet_convlstm_v1':
+            raise ValueError('ConvLSTM требует последовательность кадров. Используйте train_temporal.py --eval-only --export-dir для просмотра.')
         state = saved["model_state_dict"]
         cfg = saved.get("config", {})
         channels = int(state["out.weight"].shape[0])

@@ -1,0 +1,74 @@
+# Causal CardiacUDC ConvLSTM experiment
+
+## Run manually
+
+From the Echo-Assistant repository in PowerShell:
+
+```powershell
+.\scripts\training\run_convlstm.cmd
+```
+
+This starts 20 epochs with current + 4 previous consecutive frames, batch 1, 5 CPU threads, hidden channels 32, temporal LR 0.001, class-confusion multiplier 2. Training was not started during preparation. Source is the last successful class-confusion best.pt (epoch 20), copied to outputs/training/starting_points/convlstm_source_b9576eba.pt with SHA256 b9576ebac172ae2fe48332d53e4b469785add27bbc8ffbbc105c7fbc181aaf9d. It includes the trained 0/180 orientation detector. The source weights are local ignored data, not in Git.
+
+Initially the complete frame U-Net and orientation detector are frozen. Only the ConvLSTM and its residual projection train. The projection starts at zero, making the initial temporal predictions equal to the source single-frame model. All frames in a window get the same image-only orientation decision, based on the current frame. No annotation enters the model forward pass. State is reset for each window; it is not shared across patients, sequences or shuffled examples.
+
+To finetune the U-Net as well, explicitly append --finetune-backbone (backbone LR defaults to 0.00001). This is a separate experiment, not the default.
+
+## Prepared data
+
+Folder: %USERPROFILE%/Echo Ai/dataset/cardiacudc_temporal_v1.
+500 accepted targets: 400 training, 100 validation, across 102 original Site_G sequences. The 36 current accepted corrections replace their previous masks. Other accepted targets have training weight 0.85, corrected targets weight 1.0. Weighting multiplies per-example losses before averaging, so it also works with batch 1. Original native images and target masks are saved; every target image was checked against the exact source NIfTI frame, including transpose and frame index.
+
+There are 3114 unique preprocessed context frames. Unannotated source frames are context ONLY, never assumed to have background masks. This first controlled experiment does not use all 2130 previously prepared masks or new sites with unverified patient identities. Existing conservative Site_G patient splits are retained across Site_G_100 and Site_G_20 aliases. Whole source volumes and target image hashes are checked for cross-split duplicates. Sources are the original multipart NIfTI archive; originals are unchanged.
+
+Window t with length L uses max(0,t-L+1), ..., t. No future frame enters an example. At the start, frame 0 is repeated: 53 of the 500 targets have fewer than five real prior/current frames. There is no looping through the end of a video. Length is a frame count; frame rates/time durations are not standardized. Only the current target mask supervises the window.
+
+Context cache contains up to 15 historical frames per target. Model input is per-frame minmax normalized, aspect-preserving bilinear resize/zero letterbox to 256, float32, cached once. This is about 0.82 GB for frame tensors plus native targets. Cache hashes, masks, selection and volume provenance are recorded. Further editor changes require preparing a new dataset snapshot.
+
+## Controlled comparisons
+
+```powershell
+.\scripts\training\run_convlstm_single.cmd
+.\scripts\training\run_convlstm.cmd --sequence-length 10
+.\scripts\training\run_convlstm.cmd --sequence-length 15
+```
+
+Each launch starts from the SAME frozen source model with a fresh zero-projected ConvLSTM. Length 1 is a capacity/control experiment with the same temporal module but only the current image. Compare on the identical patient holdout. Do not run all variants simultaneously on the laptop.
+
+Each validation also compares (1) actual causal context, (2) the current frame through the same U-Net without the residual temporal module, (3) the last frame repeated L times through the same trained temporal module. The displayed context gain is Dice(actual history) minus Dice(repeated last frame). A better Dice alone does not prove the model learned motion. Native-resolution logits are cropped/interpolated before argmax, matching the still-image pipeline. Detailed per-class metrics and corrected-only target metrics are in history.jsonl.
+
+Best selection uses temporal mean foreground Dice, includes the starting model at epoch 0, and does not introduce a 3% background cap. This CardiacUDC-only protocol does not measure false positives on empty videos or guarantee temporal stability on unlabelled frames. It is not comparable directly to Dice on the previous 10-frame or mixed-source holdouts.
+
+## Check without training
+
+```powershell
+.\scripts\training\run_convlstm.cmd --check-data
+.\scripts\training\run_convlstm.cmd --sequence-length 10 --check-data
+python scripts/training/test_temporal.py
+```
+
+The read-only check validates immutable files/groups, causal indices and native/current-frame alignment, and runs real forward passes. No optimizer steps or checkpoint writes occur. Unit tests cover recurrent history sensitivity/gradients, initial U-Net equivalence, reset behavior, repeated-frame controls, orientation, cache integrity and checkpoint handling.
+
+## Save and resume
+
+Runs go to outputs/training/temporal/<timestamp>. Files: best.pt, last.pt and epoch_005.pt etc every five epochs, config.json, selection.json, history.jsonl. The original weights are preserved. A new run from --checkpoint may use a temporal or ordinary source; --resume requires a temporal checkpoint, unchanged data/context/optimizer settings and sibling best.pt, and preserves the historical best.
+
+```powershell
+python scripts/training/train_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --resume "FULL_PATH_TO_LAST.pt" --epochs 40 --threads 5
+```
+
+Here 40 is the final total epoch, not an extra 40.
+
+## Inspect temporal results
+
+A temporal checkpoint cannot be opened as an ordinary still-image model: the GUI now explicitly rejects that attempt rather than silently discarding ConvLSTM. Use the evaluator to export native masks and comparison images (source image, single-frame prediction, temporal prediction, supplied mask):
+
+```powershell
+python scripts/training/train_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --checkpoint "FULL_PATH_TO_BEST.pt" --eval-only --export-dir "C:\Users\username\Documents\ChatGPT\ML\temporal_review" --threads 5
+```
+
+The export directory must be new. Pillow (already used by the dataset editor) is required only for PNG exports. Stateful video/GUI integration is a later step; the trained model consumes a full causal window per prediction.
+
+## Architecture reference
+
+The temporal cell uses spatial input/state convolutions and LSTM gates, without peephole connections, as a compact ConvLSTM variant. The bottleneck residual and frozen-U-Net initialization are specific to this experiment. Original ConvLSTM paper: https://arxiv.org/abs/1506.04214. No superiority over the single-frame model is claimed before evaluation.

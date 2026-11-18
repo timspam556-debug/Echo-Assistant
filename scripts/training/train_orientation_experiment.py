@@ -183,6 +183,8 @@ def main():
     if args.checkpoint_sha256 and digest != args.checkpoint_sha256:
         p.error('Starting checkpoint hash mismatch')
     saved = torch.load(io.BytesIO(checkpoint_bytes), map_location='cpu', weights_only=True)
+    if saved.get('config',{}).get('architecture') == 'unet_convlstm_v1':
+        p.error('Temporal weights require train_temporal.py')
     weights = saved['model_state_dict']
     if weights['out.weight'].shape[0] != 5:
         p.error('Need the five-class source model')

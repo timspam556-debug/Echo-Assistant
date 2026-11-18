@@ -152,6 +152,8 @@ def main():
     source_path = args.resume or args.checkpoint
     saved = torch.load(source_path, map_location="cpu", weights_only=True)
     old_config = saved.get("config", {})
+    if old_config.get('architecture') == 'unet_convlstm_v1':
+        parser.error('Temporal weights require scripts/training/train_temporal.py')
     defaults = dict(batch_size=4, image_size=256, lr=1e-4, head_lr=1e-3, background_weight=0.1, perimeter_weight=0.0, connectivity_weight=0.0, rotate180_prob=0.0, background_fp_limit=1.0, class_confusion_multiplier=1.0)
     for name, default in defaults.items():
         value = getattr(args, name)
