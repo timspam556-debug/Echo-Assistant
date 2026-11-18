@@ -23,11 +23,20 @@ class Segmenter:
         self.model = UNet(out_channels=channels, base_channels=int(state["inc.layers.0.weight"].shape[0]))
         self.model.load_state_dict(state)
         self.model.eval()
+        self.orienter = None
+        normalization = cfg.get('orientation_normalization')
+        if normalization is not None or 'orientation_state_dict' in saved:
+            if normalization != 'image180_v1' or 'orientation_state_dict' not in saved or channels != 5:
+                raise ValueError('Несовместимый checkpoint ориентации')
+            from echo_ai.orientation import OrientationNet
+            self.orienter = OrientationNet()
+            self.orienter.load_state_dict(saved['orientation_state_dict'], strict=True)
+            self.orienter.eval()
         self.threshold = float(cfg.get("threshold", .5))
         if not np.isfinite(self.threshold) or not .01 <= self.threshold <= .99:
             raise ValueError("Некорректный порог в checkpoint")
         self.info = {"checkpoint": self.path, "outputs": channels,
-                     "image_size": self.size, "threshold": self.threshold, "diagnostic_only": bool(saved.get("diagnostic_only", False))}
+                     "image_size": self.size, "threshold": self.threshold, "orientation": normalization or "none", "diagnostic_only": bool(saved.get("diagnostic_only", False))}
 
     def predict(self, image, return_probabilities=False):
         a = gray(image)
@@ -40,7 +49,11 @@ class Segmenter:
         dh, dw = self.size-nh, self.size-nw
         x = F.pad(x, (dw//2, dw-dw//2, dh//2, dh-dh//2))
         with torch.inference_mode():
-            logits = self.model(x)
+            if getattr(self, 'orienter', None) is not None:
+                from echo_ai.orientation import canonical_logits
+                logits, _ = canonical_logits(self.model, x, self.orienter)
+            else:
+                logits = self.model(x)
             if not torch.isfinite(logits).all():
                 raise ValueError("Модель вернула NaN/Inf")
             binary = logits.shape[1] == 1
