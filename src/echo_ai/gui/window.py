@@ -33,9 +33,10 @@ class PredictionJob(QThread):
                 self.segmenter = Segmenter(self.path)
             if self.segmenter.temporal:
                 if self.media is None:raise ValueError('Для ConvLSTM откройте последовательность')
-                frames=self.media.context(self.index,self.segmenter.sequence_length)
+                frames=self.media.context(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
                 result=self.segmenter.predict_sequence(frames,return_probabilities=True)
-                result['context_indices']=[max(0,t) for t in range(self.index-self.segmenter.sequence_length+1,self.index+1)]
+                from echo_ai.temporal_context import causal_indices
+                result['context_indices']=causal_indices(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
             else:result=self.segmenter.predict(self.image,return_probabilities=True)
             self.result.emit(result, self.segmenter)
         except Exception as exc:
@@ -680,7 +681,7 @@ class Window(QMainWindow):
         if info:
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
             if info.get('temporal'):
-                result.append(f"ConvLSTM: окно {info['sequence_length']}; кадры {info.get('context_indices',[])}")
+                result.append(f"ConvLSTM: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
         if reference is not None:

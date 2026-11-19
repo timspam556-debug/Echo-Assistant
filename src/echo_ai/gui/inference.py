@@ -7,6 +7,7 @@ import torch
 from torch.nn import functional as F
 from echo_ai.models import UNet
 from .media import gray
+from echo_ai.temporal_context import causal_indices
 
 
 class Segmenter:
@@ -26,6 +27,8 @@ class Segmenter:
         if not 16<=self.size<=1024:raise ValueError('Недопустимый image_size')
         self.sequence_length=int(cfg.get('sequence_length',5)) if self.temporal else 1
         if not 1<=self.sequence_length<=128:raise ValueError('Недопустимая длина окна ConvLSTM')
+        self.frame_stride=int(cfg.get('frame_stride',1)) if self.temporal else 1
+        causal_indices(0,self.sequence_length,self.frame_stride)
         self.orienter=None;normalization=cfg.get('orientation_normalization')
         if self.temporal:
             from echo_ai.temporal import build_temporal
@@ -44,7 +47,7 @@ class Segmenter:
         if not np.isfinite(self.threshold) or not .01<=self.threshold<=.99:raise ValueError('Некорректный порог')
         self.info=dict(checkpoint=self.path,outputs=channels,image_size=self.size,threshold=self.threshold,
                        orientation=normalization or 'none',diagnostic_only=bool(saved.get('diagnostic_only',False)),
-                       temporal=self.temporal,sequence_length=self.sequence_length,epoch=saved.get('epoch'))
+                       temporal=self.temporal,sequence_length=self.sequence_length,frame_stride=self.frame_stride,epoch=saved.get('epoch'))
 
     def prepare_frame(self,image):
         a=gray(image);a=(a-a.min())/max(float(a.max()-a.min()),1e-8)

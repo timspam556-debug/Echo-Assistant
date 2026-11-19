@@ -10,9 +10,7 @@ from torch.utils.data import Dataset
 from torch.nn import functional as F
 
 
-def causal_indices(frame,length):
-    if frame<0 or length<1:raise ValueError('Invalid causal window')
-    return [max(0,i) for i in range(frame-length+1,frame+1)]
+from echo_ai.temporal_context import causal_indices
 
 
 def file_sha(path):
@@ -32,12 +30,13 @@ def resize_image(image,size):
 
 
 class TemporalDataset(Dataset):
-    def __init__(self,root,split,sequence_length=5,verify=True):
-        self.root=Path(root).resolve();self.split=split;self.length=sequence_length
+    def __init__(self,root,split,sequence_length=5,verify=True,frame_stride=1):
+        self.root=Path(root).resolve();self.split=split;self.length=sequence_length;self.stride=frame_stride
+        causal_indices(0,sequence_length,frame_stride)
         report=json.loads((self.root/'report.json').read_text(encoding='utf-8'))
         if not report['complete']:raise ValueError('Incomplete preparation')
         self.size=int(report['image_size']);self.max_context=int(report['max_context'])
-        if not 1<=sequence_length<=self.max_context:raise ValueError('Sequence length exceeds prepared context')
+        if (sequence_length-1)*frame_stride+1>self.max_context:raise ValueError('Window span exceeds prepared context')
         with (self.root/(split+'.csv')).open(encoding='utf-8',newline='') as f:self.rows=list(csv.DictReader(f))
         if not self.rows:raise ValueError('Empty split')
         self.sequences=json.loads((self.root/'sequences.json').read_text(encoding='utf-8'))
@@ -48,7 +47,7 @@ class TemporalDataset(Dataset):
             seq=self.sequences[r['sequence_key']]
             if seq['patient_id']!=r['patient_id'] or seq['split']!=split:raise ValueError('Sequence leakage')
             self.maps[r['sequence_key']]={int(t):j for j,t in enumerate(seq['frame_indices'])}
-            indices=causal_indices(int(r['frame_index']),sequence_length)
+            indices=causal_indices(int(r['frame_index']),sequence_length,self.stride)
             if any(t not in self.maps[r['sequence_key']] for t in indices):raise ValueError('Missing causal context')
             for pathkey,digest in [('sample_path',r['file_sha256']),('frames_path',seq['frames_sha256'])]:
                 path=(self.root/(r[pathkey] if pathkey=='sample_path' else seq[pathkey])).resolve()
@@ -59,7 +58,7 @@ class TemporalDataset(Dataset):
 
     def __len__(self):return len(self.rows)
 
-    def clip_indices(self,index):return causal_indices(int(self.rows[index]['frame_index']),self.length)
+    def clip_indices(self,index):return causal_indices(int(self.rows[index]['frame_index']),self.length,self.stride)
 
     def native_mask(self,index):
         with np.load(self.root/self.rows[index]['sample_path'],allow_pickle=False) as d:return d['mask'].copy()

@@ -74,3 +74,21 @@ The export directory must be new. Pillow (already used by the dataset editor) is
 ## Architecture reference
 
 The temporal cell uses spatial input/state convolutions and LSTM gates, without peephole connections, as a compact ConvLSTM variant. The bottleneck residual and frozen-U-Net initialization are specific to this experiment. Original ConvLSTM paper: https://arxiv.org/abs/1506.04214. No superiority over the single-frame model is claimed before evaluation.
+
+
+## Five frames with source-frame stride 2
+
+Run a separate experiment from the previous experiment's best checkpoint (epoch 28):
+
+```powershell
+cd "C:\Users\username\Echo-Assistant"
+.\scripts\training\run_convlstm_stride2.cmd
+```
+
+This uses `--sequence-length 5 --frame-stride 2`, sampling `[t-8,t-6,t-4,t-2,t]`, with frame 0 repeated at the start. Here stride 2 means every second source frame, leaving one unsampled frame between neighbours. The existing max-context-15 cache contains the required nine-frame span: no dataset rebuild or split changes are needed. Masks still belong to frame t.
+
+This is 20 additional experiment epochs, numbered from 1, in a new output folder. It loads all learned weights from `outputs/training/temporal/20261119_100108_313216/best.pt`, starts a new optimizer, and retains the frozen backbone and existing loss settings. This is a warm-start interval experiment, not an independent comparison trained from the original source model. Original checkpoints remain unchanged.
+
+`frame_stride` is saved in checkpoint config and inherited for evaluation, resuming and GUI inference. Old checkpoints default to stride 1. A resume cannot change stride: use `--checkpoint` to start an experiment with changed sampling. To resume this experiment later, pass its new `last.pt` with `--resume`; `--epochs` then denotes the final total epoch.
+
+The training and validation datasets both use the chosen stride; single/repeated-frame controls remain unchanged. The console reports the length, stride and historical span. Cache validation rejects windows beyond prepared coverage or missing required indices.

@@ -2,6 +2,7 @@
 from pathlib import Path
 from PySide6.QtCore import QThread,Signal
 from .archive_media import ArchiveIndex,is_archive,load_regular
+from echo_ai.temporal_context import causal_indices
 
 
 class SourceJob(QThread):
@@ -43,8 +44,8 @@ class SequencePredictionJob(QThread):
             if model.temporal:
                 if not self.media.is_sequence and model.sequence_length>1:
                     raise ValueError('Для ConvLSTM откройте видео или NIfTI-последовательность')
-                indices=[max(0,t) for t in range(self.index-model.sequence_length+1,self.index+1)]
-                frames=self.media.context(self.index,model.sequence_length)
+                indices=causal_indices(self.index,model.sequence_length,model.frame_stride)
+                frames=self.media.context(self.index,model.sequence_length,model.frame_stride)
                 result=model.predict_sequence(frames,return_probabilities=True,return_controls=True)
                 result['context_indices']=indices
             else:

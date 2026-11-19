@@ -21,7 +21,7 @@ class PredictionWorker(QThread):
                 if not self.video_path or self.frame_index is None:raise ValueError('Для ConvLSTM нужны исходное видео и номер кадра')
                 from echo_ai.gui.media import Media
                 media=Media(self.video_path)
-                try:mask=model.predict_sequence(media.context(self.frame_index,model.sequence_length))
+                try:mask=model.predict_sequence(media.context(self.frame_index,model.sequence_length,model.frame_stride))
                 finally:media.close()
             else:mask=model.predict(self.image)
             if mask.shape!=self.image.shape[:2] or not np.isin(mask,range(5)).all():

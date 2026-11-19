@@ -36,13 +36,13 @@ class ViewerRegression(unittest.TestCase):
                 z.writestr(stem+'_label.nii.gz',__import__('gzip').compress(nib.Nifti1Image(mask,np.eye(4)).to_bytes()))
         return path
 
-    def checkpoint(self,path,epoch=2):
+    def checkpoint(self,path,epoch=2,stride=1):
         torch.manual_seed(4)
         model=TemporalUNet(base_channels=2,hidden_channels=3).eval()
         with torch.no_grad():model.projection.weight.fill_(.02)
         saved=dict(epoch=epoch,model_state_dict=model.frame_model.state_dict(),
                    convlstm_state_dict=model.cell.state_dict(),projection_state_dict=model.projection.state_dict(),
-                   config=dict(architecture=model.architecture,image_size=32,sequence_length=3,hidden_channels=3))
+                   config=dict(architecture=model.architecture,image_size=32,sequence_length=3,hidden_channels=3,frame_stride=stride))
         torch.save(saved,path)
 
     def wait_idle(self,window):
@@ -94,20 +94,20 @@ class ViewerRegression(unittest.TestCase):
 
     def test_async_viewer_load_seek_predict_and_switch_sequence(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);archive=self.archive(root);checkpoint=root/'model.pt';self.checkpoint(checkpoint)
+            root=Path(tmp);archive=self.archive(root);checkpoint=root/'model.pt';self.checkpoint(checkpoint,stride=2)
             window=SequenceViewer(root);window.models.addItem('test',str(checkpoint));errors=[]
             with patch.object(QMessageBox,'warning',side_effect=lambda *args:errors.append(str(args[2]))):
                 try:
                     window.show();window.open_source(archive);self.wait_idle(window)
                     self.assertEqual(window.series.count(),2)
-                    window.seek(1);window.predict();self.wait_idle(window)
-                    self.assertEqual(window.result['context_indices'],[0,0,1])
+                    window.seek(5);window.predict();self.wait_idle(window)
+                    self.assertEqual(window.result['context_indices'],[1,3,5])
                     self.assertEqual(window.result['mask'].shape,(24,32))
                     self.assertFalse(window.panels[1].pixmap().isNull())
                     window.mode.setCurrentIndex(1);self.app.processEvents()
                     self.assertIn('Один кадр',window.captions[1].text())
                     old=window.segmenter
-                    self.checkpoint(checkpoint,epoch=3)
+                    self.checkpoint(checkpoint,epoch=3,stride=2)
                     stat=checkpoint.stat();os.utime(checkpoint,ns=(stat.st_atime_ns,stat.st_mtime_ns+10000000))
                     window.predict();self.wait_idle(window)
                     self.assertIsNot(window.segmenter,old)
@@ -136,6 +136,8 @@ class ViewerRegression(unittest.TestCase):
                 frames=media.context(3,3)
                 for frame,index in zip(frames,[1,2,3]):np.testing.assert_array_equal(frame,media.frame(index))
                 self.assertLess(frames[0].mean(),frames[-1].mean())
+                frames=media.context(6,3,2)
+                for frame,index in zip(frames,[2,4,6]):np.testing.assert_array_equal(frame,media.frame(index))
                 early=media.context(0,3)
                 for frame in early:np.testing.assert_array_equal(frame,media.frame(0))
             finally:media.close()

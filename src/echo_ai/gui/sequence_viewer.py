@@ -227,7 +227,7 @@ class SequenceViewer(QMainWindow):
         if index!=self.index:return
         self.segmenter=segmenter;self.result=result
         info=segmenter.info
-        kind=f'ConvLSTM, окно {segmenter.sequence_length}' if segmenter.temporal else 'U-Net, один кадр'
+        kind=f'ConvLSTM, окно {segmenter.sequence_length}, шаг {segmenter.frame_stride}' if segmenter.temporal else 'U-Net, один кадр'
         indices=result.get('context_indices',[index])
         self.model_info.setText(f'{kind} · эпоха {info.get("epoch")} · {segmenter.path}\nВходные кадры: {", ".join(map(str,indices))}. Состояние ConvLSTM сбрасывается для каждого окна.')
         self.render()

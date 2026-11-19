@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import cv2
 import numpy as np
+from echo_ai.temporal_context import causal_indices
 
 
 def gray(image):
@@ -122,10 +123,10 @@ class Media:
     def is_sequence(self):
         return self.cap is not None or (self.nii is not None and len(self.nii.shape)==3) or getattr(self,'multiframe',False)
 
-    def context(self,index,length):
+    def context(self,index,length,stride=1):
         if not 0<=index<self.count or length<1:raise ValueError('Invalid causal window')
         if not self.is_sequence and length>1:raise ValueError('Нужна последовательность, не отдельный снимок')
-        indices=[max(0,t) for t in range(index-length+1,index+1)]
+        indices=causal_indices(index,length,stride)
         frames={t:self.frame(t) for t in sorted(set(indices))}
         return [frames[t].copy() for t in indices]
 

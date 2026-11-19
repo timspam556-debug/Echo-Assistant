@@ -31,6 +31,25 @@ class TemporalRegression(unittest.TestCase):
         self.assertEqual(causal_indices(7,1),[7])
         with self.assertRaises(ValueError):causal_indices(-1,5)
 
+    def test_stride_two_indices_and_cache_span(self):
+        self.assertEqual(causal_indices(12,5,2),[4,6,8,10,12])
+        self.assertEqual(causal_indices(3,5,2),[0,0,0,1,3])
+        self.assertEqual(causal_indices(9,1,2),[9])
+        for stride in [0,-1]:
+            with self.assertRaises(ValueError):causal_indices(9,5,stride)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);self.make_dataset(root)
+            data=TemporalDataset(root,'training',3,frame_stride=2)
+            try:
+                x,y,_=data[0]
+                self.assertEqual(data.clip_indices(0),[0,2,4])
+                cached=np.load(root/'sequences/0.npy')
+                np.testing.assert_array_equal(x[:,0].numpy(),cached[[0,2,4]])
+                np.testing.assert_allclose(x[-1,0].numpy(),resize_image(data.current_image(0),16))
+                self.assertEqual(tuple(y.shape),(16,16))
+            finally:data.close()
+            with self.assertRaisesRegex(ValueError,'span'):TemporalDataset(root,'training',5,frame_stride=2)
+
     def test_initial_temporal_logits_equal_source_unet(self):
         model=TemporalUNet(base_channels=2,hidden_channels=3).eval();model.set_finetune(False)
         x=torch.rand(1,5,1,32,32)
@@ -119,6 +138,9 @@ class TemporalRegression(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'ConvLSTM'):adapter.predict(np.zeros((32,32),np.uint8))
             mask=adapter.predict_sequence([np.zeros((32,32),np.uint8)]*5)
             self.assertEqual(mask.shape,(32,32))
+            self.assertEqual(adapter.frame_stride,1)
+            saved['config']['frame_stride']=2;torch.save(saved,p)
+            self.assertEqual(Segmenter(p).frame_stride,2)
 
 
 
@@ -133,10 +155,22 @@ class TemporalRegression(unittest.TestCase):
             torch.save(dict(epoch=0,model_state_dict=UNet(out_channels=5,base_channels=2).state_dict(),config=dict(image_size=16)),checkpoint)
             common=['train_temporal.py','--data',str(root),'--checkpoint',str(checkpoint),'--threads','2']
             with patch('torch.optim.Adam',side_effect=AssertionError('Read-only check must never train')),patch('sys.stdout',io.StringIO()):
-                with patch('sys.argv',common+['--check-data','--check-samples','1']):train_temporal.main()
+                with patch('sys.argv',common+['--check-data','--check-samples','1','--sequence-length','3','--frame-stride','2']):train_temporal.main()
                 export=root/'export'
                 with patch('sys.argv',common+['--eval-only','--export-dir',str(export),'--export-count','1']):train_temporal.main()
             self.assertEqual(len(list(export.glob('*_comparison.png'))),1)
             self.assertTrue((export/'metrics.json').exists())
+
+    def test_resume_cannot_silently_change_frame_stride(self):
+        from unittest.mock import patch
+        import io,train_temporal
+        model=TemporalUNet(base_channels=2,hidden_channels=3)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'last.pt'
+            torch.save(dict(config=dict(architecture=model.architecture,hidden_channels=3,frame_stride=1),model_state_dict=model.frame_model.state_dict()),path)
+            args=['train_temporal.py','--data',tmp,'--resume',str(path),'--frame-stride','2']
+            with patch('sys.argv',args),patch('sys.stderr',io.StringIO()) as err,patch('torch.optim.Adam',side_effect=AssertionError('Must reject before optimizer')):
+                with self.assertRaises(SystemExit):train_temporal.main()
+            self.assertIn('Resume must retain frame_stride',err.getvalue())
 
 if __name__=='__main__':unittest.main()

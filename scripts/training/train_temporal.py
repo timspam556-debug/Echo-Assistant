@@ -96,6 +96,7 @@ def main():
     p.add_argument('--checkpoint-sha256')
     p.add_argument('--epochs',type=int,default=20);p.add_argument('--threads',type=int,default=5)
     p.add_argument('--sequence-length',type=int,default=None)
+    p.add_argument('--frame-stride',type=int,default=None,help='Source frame spacing: 2 gives t-8,t-6,t-4,t-2,t for length 5')
     p.add_argument('--batch-size',type=int,default=None);p.add_argument('--hidden-channels',type=int,default=None)
     p.add_argument('--lr',type=float,default=None);p.add_argument('--backbone-lr',type=float,default=None)
     p.add_argument('--class-confusion-multiplier',type=float,default=None)
@@ -111,7 +112,7 @@ def main():
     path=args.resume or args.checkpoint;raw=path.read_bytes();digest=hashlib.sha256(raw).hexdigest()
     if args.checkpoint_sha256 and digest!=args.checkpoint_sha256:p.error('Checkpoint hash mismatch')
     saved=torch.load(io.BytesIO(raw),map_location='cpu',weights_only=True);old=saved.get('config',{})
-    defaults=dict(sequence_length=old.get("sequence_length",5),batch_size=1,hidden_channels=old.get("hidden_channels",32),lr=1e-3,backbone_lr=1e-5,
+    defaults=dict(sequence_length=old.get("sequence_length",5),frame_stride=old.get("frame_stride",1),batch_size=1,hidden_channels=old.get("hidden_channels",32),lr=1e-3,backbone_lr=1e-5,
                   class_confusion_multiplier=old.get('class_confusion_multiplier',1),finetune_backbone=False)
     for name,default in defaults.items():
         value=getattr(args,name);inherited=old.get(name,default) if args.resume else default
@@ -120,12 +121,12 @@ def main():
     if args.resume and old.get('architecture')!=TemporalUNet.architecture:p.error('Resume requires a temporal checkpoint')
     if old.get('architecture')==TemporalUNet.architecture and args.hidden_channels!=old['hidden_channels']:
         p.error('Saved temporal hidden size differs; retain --hidden-channels')
-    if min(args.sequence_length,args.batch_size,args.hidden_channels)<1 or not np.isfinite([args.lr,args.backbone_lr,args.class_confusion_multiplier]).all() or min(args.lr,args.backbone_lr)<=0 or args.class_confusion_multiplier<1:
+    if min(args.sequence_length,args.frame_stride,args.batch_size,args.hidden_channels)<1 or not np.isfinite([args.lr,args.backbone_lr,args.class_confusion_multiplier]).all() or min(args.lr,args.backbone_lr)<=0 or args.class_confusion_multiplier<1:
         p.error('Invalid settings')
     if args.device=='cuda' and not torch.cuda.is_available():p.error('CUDA unavailable')
     device='cuda' if args.device=='auto' and torch.cuda.is_available() else ('cpu' if args.device=='auto' else args.device)
-    train=TemporalDataset(args.data,'training',args.sequence_length)
-    val=TemporalDataset(args.data,'validation',args.sequence_length)
+    train=TemporalDataset(args.data,'training',args.sequence_length,frame_stride=args.frame_stride)
+    val=TemporalDataset(args.data,'validation',args.sequence_length,frame_stride=args.frame_stride)
     try:
         validate_splits(train,val)
         if train.size!=int(old.get('image_size',256)):p.error('Dataset/checkpoint image size mismatch')
@@ -133,7 +134,7 @@ def main():
         used={row['sequence_key'] for row in train.rows+val.rows}
         selection={'training':train.rows,'validation':val.rows,'sequences':{key:train.sequences[key] for key in sorted(used)}}
         if args.resume and selection!=saved.get('selection'):p.error('Resume selection mismatch')
-        print(f'Кадры-цели: обучение {len(train)}, проверка {len(val)}. Окно: {args.sequence_length}, текущий + {args.sequence_length-1} предыдущих.',flush=True)
+        print(f'Кадры-цели: обучение {len(train)}, проверка {len(val)}. Окно: {args.sequence_length}, шаг: {args.frame_stride}; охват: {(args.sequence_length-1)*args.frame_stride} кадров назад.',flush=True)
         if args.check_data:
             for ds in (train,val):
                 for i in range(min(args.check_samples,len(ds))):
