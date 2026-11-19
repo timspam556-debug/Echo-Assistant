@@ -9,3 +9,7 @@ __pycache__/
 /models/*
 !/models/README.md
 /artifacts/
+
+# Local annotation exports (keep on disk, never commit)
+video_accepted*.zip
+echo_accepted*.zip
