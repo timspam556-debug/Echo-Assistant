@@ -54,6 +54,8 @@ def compact_form(form):
 def style_window(window):
     window.setStyleSheet("""
         QMainWindow, QWidget { background:#131c2a; color:#e7edf5; font-family:'Segoe UI'; font-size:10pt; }
+        QTabBar#workspaceNavigation::tab { background:#233248; border:1px solid #394d66; padding:7px 14px; }
+        QTabBar#workspaceNavigation::tab:selected { background:#087f82; }
         QDockWidget::title { background:#202d40; padding:7px; }
         QPushButton, QComboBox, QSpinBox, QDoubleSpinBox { background:#233248; border:1px solid #394d66; border-radius:5px; padding:6px; }
         QPushButton:hover { background:#304661; }

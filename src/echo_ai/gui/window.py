@@ -10,7 +10,7 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QPushButton, QFileDialog, QLabel, QComboBox, QSlider, QSpinBox,
     QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog,
-    QPlainTextEdit, QCheckBox)
+    QPlainTextEdit, QCheckBox, QStackedWidget, QTabBar, QLayout)
 from .media import Media, distance
 from .canvas import Canvas
 from .echonet import load_tracings
@@ -46,6 +46,16 @@ class PredictionJob(QThread):
             self.failed.emit(str(exc))
 
 
+class WorkspaceStack(QStackedWidget):
+    """Inactive workspaces must not increase the active page's minimum width."""
+    def minimumSizeHint(self):
+        page=self.currentWidget()
+        return page.minimumSizeHint().expandedTo(page.minimumSize()) if page else super().minimumSizeHint()
+
+    def sizeHint(self):
+        return self.currentWidget().sizeHint() if self.currentWidget() else super().sizeHint()
+
+
 class Window(QMainWindow):
     def __init__(self, root):
         super().__init__()
@@ -68,6 +78,7 @@ class Window(QMainWindow):
         self.canvas.setMinimumSize(320,220)
         self.canvas.changed.connect(self.edited)
         self.build()
+        self.setup_workspaces()
         self.scan_models()
         style_window(self)
         self.shortcuts = []
@@ -77,6 +88,7 @@ class Window(QMainWindow):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
+        self.update_workspace_shortcuts()
 
     def button(self, text, callback, layout):
         b = QPushButton(text)
@@ -90,7 +102,6 @@ class Window(QMainWindow):
         main = QVBoxLayout(central)
         top = QHBoxLayout()
         self.open_button = self.button("Открыть файл…", self.open_file, top)
-        self.button("Видео и архивы", self.open_sequence_viewer, top)
         self.predict_button = self.button("Обработать кадр", self.predict, top)
         self.predict_button.setProperty('primary',True)
         top.addStretch()
@@ -303,6 +314,44 @@ class Window(QMainWindow):
         interval.addRow('Скорость, кадров/с',self.fps);file_page.addWidget(interval_box);file_page.addStretch()
         self.statusBar().showMessage("CPU · максимум 2 потока для модели · запуск только по кнопке")
 
+    def setup_workspaces(self):
+        from .sequence_viewer import SequenceViewer
+        editor=self.takeCentralWidget()
+        host=QWidget();layout=QVBoxLayout(host);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
+        self.workspace_navigation=QTabBar();self.workspace_navigation.setObjectName('workspaceNavigation')
+        self.workspace_navigation.addTab('Рабочая панель');self.workspace_navigation.addTab('Видео и архивы')
+        self.workspace_navigation.setExpanding(False);layout.addWidget(self.workspace_navigation)
+        self.workspace_stack=WorkspaceStack();self.workspace_stack.layout().setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.workspace_stack.addWidget(editor);layout.addWidget(self.workspace_stack,1)
+        self.sequence_window=SequenceViewer(self.root,parent=self.workspace_stack,embedded=True)
+        self.workspace_stack.addWidget(self.sequence_window)
+        self.sequence_window.demo_mode_changed.connect(lambda enabled:self.workspace_navigation.setVisible(not enabled))
+        self._workspace_index=0;self._editor_dock_visible=True
+        self.workspace_navigation.currentChanged.connect(self.change_workspace)
+        self.setCentralWidget(host);self.update_workspace_shortcuts()
+
+    def update_workspace_shortcuts(self):
+        for shortcut in getattr(self,'shortcuts',[]):shortcut.setEnabled(self._workspace_index==0)
+        for shortcut in self.sequence_window.shortcuts:shortcut.setEnabled(self._workspace_index==1)
+
+    def change_workspace(self,index):
+        if index==self._workspace_index:return
+        if self.busy or self.sequence_window.busy:
+            self.workspace_navigation.blockSignals(True);self.workspace_navigation.setCurrentIndex(self._workspace_index);self.workspace_navigation.blockSignals(False)
+            target=self.sequence_window if self._workspace_index==1 else self
+            target.statusBar().showMessage('Дождитесь завершения обработки перед переключением режима.')
+            return
+        if index==1:
+            self.pause();self._editor_dock_visible=not self.tool_dock.isHidden()
+            self.tool_dock.hide();self.statusBar().hide()
+        else:
+            self.sequence_window.pause()
+            if self.sequence_window.demo_active:self.sequence_window.set_demo(False)
+            self.tool_dock.setVisible(self._editor_dock_visible);self.statusBar().show()
+        self._workspace_index=index;self.workspace_stack.setCurrentIndex(index)
+        self.workspace_stack.updateGeometry();self.update_workspace_shortcuts()
+        self.setWindowTitle('Echo AI · '+('Видео и архивы' if index else 'рабочая панель'))
+
     def resizeEvent(self,event):
         super().resizeEvent(event);adapt_dock(self)
 
@@ -311,7 +360,7 @@ class Window(QMainWindow):
         if folder:self.data_folder.setText(str(folder))
 
     def open_demo(self):
-        self.open_sequence_viewer()
+        if not self.open_sequence_viewer():return
         viewer=self.sequence_window
         path=self.models.currentData()
         if path:viewer.select_model(path)
@@ -331,11 +380,10 @@ class Window(QMainWindow):
             self.models.setItemData(self.models.count()-1,str(p),Qt.ItemDataRole.ToolTipRole)
 
     def open_sequence_viewer(self,path=None):
-        from .sequence_viewer import SequenceViewer
-        if not hasattr(self,'sequence_window'):
-            self.sequence_window=SequenceViewer(self.root)
-        self.sequence_window.show();self.sequence_window.raise_()
+        self.workspace_navigation.setCurrentIndex(1)
+        if self._workspace_index!=1:return False
         if isinstance(path,(str,Path)):self.sequence_window.open_source(path)
+        return True
 
     def add_model(self):
         name, _ = QFileDialog.getOpenFileName(self, "Выберите доверенный checkpoint U-Net", str(self.root/"outputs/training"), "PyTorch (*.pt *.pth)")
@@ -357,7 +405,7 @@ class Window(QMainWindow):
         return choice == QMessageBox.StandardButton.Discard
 
     def open_file(self, path_override=None, axis_override=None):
-        if self.busy or not self.may_discard():
+        if self.busy or self.sequence_window.busy:
             return
         self.pause()
         if isinstance(path_override, str):
@@ -371,6 +419,8 @@ class Window(QMainWindow):
         if is_archive(name):
             self.open_sequence_viewer(name)
             return
+        if not self.may_discard():return
+        self.workspace_navigation.setCurrentIndex(0)
         axis = 2
         if axis_override is not None:
             axis = int(axis_override)
@@ -980,6 +1030,8 @@ class Window(QMainWindow):
             return False
 
     def closeEvent(self, event):
+        if self.sequence_window.busy:
+            self.sequence_window.pause();self.sequence_window.statusBar().showMessage("Дождитесь завершения обработки перед закрытием");event.ignore();return
         if self.busy:
             self.statusBar().showMessage("Дождитесь завершения сегментации перед закрытием")
             event.ignore()
@@ -989,6 +1041,7 @@ class Window(QMainWindow):
             self.pause()
             if self.media:
                 self.media.close()
+            self.sequence_window.close()
             event.accept()
 
 

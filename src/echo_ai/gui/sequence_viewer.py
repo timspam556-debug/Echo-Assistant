@@ -1,7 +1,7 @@
 """Read-only full-sequence viewer with native causal ConvLSTM inference."""
 from pathlib import Path
 import numpy as np
-from PySide6.QtCore import Qt,QTimer
+from PySide6.QtCore import Qt,QTimer,Signal
 from PySide6.QtGui import QImage,QPixmap,QKeySequence,QShortcut
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QLabel,
     QPushButton,QFileDialog,QComboBox,QCheckBox,QSlider,QSpinBox,QDoubleSpinBox,QMessageBox,QSizePolicy,QGridLayout,QGroupBox,QFormLayout)
@@ -15,9 +15,13 @@ from .ui_paths import data_start,data_root,remember_source,choose_data_root
 
 
 class SequenceViewer(QMainWindow):
-    def __init__(self,root,parent=None):
+    demo_mode_changed=Signal(bool)
+
+    def __init__(self,root,parent=None,embedded=False):
         super().__init__(parent)
-        if parent is not None:self.setWindowFlag(Qt.WindowType.Window,True)
+        self.embedded=embedded
+        if embedded:self.setWindowFlags(Qt.WindowType.Widget)
+        elif parent is not None:self.setWindowFlag(Qt.WindowType.Window,True)
         self.root=Path(root);self.media=None;self.archive=None;self.segmenter=None;self.job=None
         self.demo_active=False;self._demo_restore=None;self.prediction_ok=False
         self.busy=False;self.index=0;self.image=None;self.reference=None;self.result=None;self.load_ok=False
@@ -151,15 +155,17 @@ class SequenceViewer(QMainWindow):
         enabled=bool(enabled)
         if enabled==self.demo_active:return
         self.pause()
+        host=self.window()
         if enabled:
             self._demo_restore=dict(dock=not self.tool_dock.isHidden(),auto=self.auto.isChecked(),mode=self.mode.currentIndex(),
-                                    layout=self.layout_mode.currentIndex(),fullscreen=self.isFullScreen(),geometry=self.saveGeometry())
+                                    layout=self.layout_mode.currentIndex(),fullscreen=host.isFullScreen(),geometry=host.saveGeometry())
             self.demo_active=True
             if not self.busy:self.segmenter=None
             self.tool_dock.hide();self.normal_header.hide();self.demo_header.show();self.statusBar().hide()
             self.mode.setCurrentIndex(0);self.layout_mode.setCurrentIndex(0)
             self.auto.blockSignals(True);self.auto.setChecked(bool(self.models.currentData()));self.auto.blockSignals(False)
-            self.showFullScreen()
+            self.demo_mode_changed.emit(True)
+            host.showFullScreen()
             if self.media is not None:self.play()
         else:
             self.demo_active=False
@@ -168,8 +174,9 @@ class SequenceViewer(QMainWindow):
             if previous:
                 self.auto.blockSignals(True);self.auto.setChecked(previous['auto']);self.auto.blockSignals(False)
                 self.mode.setCurrentIndex(previous['mode']);self.layout_mode.setCurrentIndex(previous['layout'])
-                if not previous['fullscreen']:self.showNormal();self.restoreGeometry(previous['geometry'])
+                if not previous['fullscreen']:host.showNormal();host.restoreGeometry(previous['geometry'])
                 self.tool_dock.setVisible(previous['dock'])
+            self.demo_mode_changed.emit(False)
             self.render()
         self.enable_controls()
 
@@ -402,12 +409,10 @@ class SequenceViewer(QMainWindow):
 
 def run(root,source=None,model=None):
     import sys
+    from .window import Window
     app=QApplication.instance() or QApplication(sys.argv);app.setStyle('Fusion')
-    window=SequenceViewer(root)
-    if model:
-        index=window.models.findData(str(Path(model).resolve()))
-        if index<0:window.models.addItem(Path(model).name,str(Path(model).resolve()));index=window.models.count()-1
-        window.models.setCurrentIndex(index)
+    window=Window(root);window.open_sequence_viewer();viewer=window.sequence_window
+    if model:viewer.select_model(model)
     window.show()
-    if source:QTimer.singleShot(0,lambda:window.open_source(source))
+    if source:QTimer.singleShot(0,lambda:viewer.open_source(source))
     return app.exec()
