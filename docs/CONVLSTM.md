@@ -116,3 +116,36 @@ Preparation refuses an existing output folder and keeps `complete=false` on fail
 Stride 4 is an experiment, not evidence of improved motion use. Compare its true-history/repeated-frame difference and validation Dice to stride 2. A longer span may expose motion but may also make correspondence harder. Frame-0 padding still limits history near the start of each source sequence.
 
 Verified prepared cache: 400 training / 100 validation targets, 102 source sequences, 3241 context frames (127 added). All 3114 existing cached frames and target manifest bytes were checked unchanged. A real stride-4 window including newly added history matched archive preprocessing, GUI inference and native evaluator output. No training steps were run.
+
+
+## Compact hard-example experiment (120 + 40 training targets)
+
+```powershell
+cd "C:\Users\username\Echo-Assistant"
+.\scripts\training\run_convlstm_hard.cmd
+```
+
+This launches joint U-Net + ConvLSTM fine-tuning for 20 experiment epochs, with the same window length 5, stride 4, loss, learning rates (`1e-4` temporal / `1e-5` U-Net) and 5 CPU threads. It starts from the exact mining checkpoint snapshot saved as `starting_point.pt` in `C:\Users\username\Echo Ai\dataset\cardiacudc_hard160_v1`. It does not resume an old optimizer or overwrite the original checkpoints. Preparation itself never runs training.
+
+The new training manifest contains 120 hard targets and 40 ordinary targets. Hardness is `1 - per-frame macro Dice + 0.25 * foreground class-confusion rate`, ranked by the frozen snapshot's native-resolution predictions. Frame Dice uses the same foreground classes present in truth or any comparison prediction, excluding jointly absent classes. Ordinary targets are sampled reproducibly from the upper half of training-frame Dice values. Selection is disjoint, deduplicated by source pixel hash, with at most 4 targets per sequence and 8 per patient. Limits cover both groups together. Selection fails explicitly if quotas cannot be met.
+
+Only the original 400 training targets are scored/ranked. The full 100-frame validation manifest, samples and context caches are copied unchanged. No validation forward passes inform selection. Existing patient/sequence/image leakage checks remain enabled. All selected native image/mask NPZ files and annotation weights remain unchanged; labels are neither repaired nor rejected. Training context caches are reduced to the exact causal indices needed by selected windows, preserving their existing float values. Other sampling lengths/strides may require the original full cache.
+
+Artifacts in the new dataset:
+
+- `training_scores.csv`: all 400 training-frame scores, class-confusion rates and comparison results.
+- `selection.csv`: selected 160 rows with `hard` / `regular` membership and source indices.
+- `report.json`: checkpoint hash/epoch, source manifest hashes, quotas, caps and selection summaries.
+- `starting_point.pt`: byte-identical checkpoint snapshot used for mining and new training.
+
+`context_gain` compares real history with repeated current-frame input. `history_effect` marks `helps` at >=+0.005, `hurts` at <=-0.005, otherwise `similar`. This threshold describes individual training examples, not statistical significance. The `single` comparison disables the temporal module of the same jointly trained network; it is not an independently optimized U-Net. These diagnostics do not change selection weights or the training loss. Per-frame ranking Dice is not the pooled validation Dice printed during training.
+
+Reproduce in a NEW output folder:
+
+```powershell
+python scripts/data/prepare_hard_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1" --checkpoint "outputs/training/temporal/20261119_192953_592723/best.pt" --output "C:\Users\username\Echo Ai\dataset\cardiacudc_hard160_v1" --hard 120 --regular 40 --threads 2
+```
+
+`python scripts/data/test_hard_temporal.py` checks deterministic balanced selection, duplicate rejection, absent-class scoring, validation preservation and that neither a validation sample nor an optimizer is used during mining. The builder verifies selected cached tensors, resized targets and annotation weights against the source after materialization, and validates both final splits before returning success.
+
+Prepared result: 160 training / 100 validation targets, using the joint model from epoch 4. The context cache contains 1310 frames versus 3241 in the source. Of the selected hard examples, 33 meet the per-frame history-help threshold, 6 the harm threshold, and 81 are within ±0.005; ordinary examples: 5 help and 35 similar. These are training-only diagnostics, not validation improvements.
