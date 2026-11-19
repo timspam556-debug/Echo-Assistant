@@ -92,3 +92,27 @@ This is 20 additional experiment epochs, numbered from 1, in a new output folder
 `frame_stride` is saved in checkpoint config and inherited for evaluation, resuming and GUI inference. Old checkpoints default to stride 1. A resume cannot change stride: use `--checkpoint` to start an experiment with changed sampling. To resume this experiment later, pass its new `last.pt` with `--resume`; `--epochs` then denotes the final total epoch.
 
 The training and validation datasets both use the chosen stride; single/repeated-frame controls remain unchanged. The console reports the length, stride and historical span. Cache validation rejects windows beyond prepared coverage or missing required indices.
+
+
+## Five frames with source-frame stride 4
+
+```powershell
+cd "C:\Users\username\Echo-Assistant"
+.\scripts\training\run_convlstm_stride4.cmd
+```
+
+This uses `[t-16,t-12,t-8,t-4,t]`, spanning 17 source-frame positions. It starts from the SAME epoch-28 checkpoint as the stride-2 launcher, with the same optimizer initialization, loss, frozen backbone, 20 experiment epochs and 400/100 target split. This isolates the sampling change instead of compounding it with the stride-2 trained weights. Results go to a new timestamped training folder. Starting a launcher is the user's action; preparing the cache does not train a model.
+
+The separate cache is `C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1`. Its native samples and CSV manifests are copied byte-for-byte from `cardiacudc_temporal_v1`, preserving mask revisions, quality weights and split membership. Existing cached frames are copied exactly. Only missing historical frames are read from original NIfTI volumes, checked against recorded volume hashes, and preprocessed. No labels are added or reassessed.
+
+To reproduce preparation in a new output folder:
+
+```powershell
+python scripts/data/extend_temporal_context.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --output "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1" --max-context 17 --threads 2
+```
+
+Preparation refuses an existing output folder and keeps `complete=false` on failure. `python scripts/data/test_extend_temporal_context.py` checks preservation of samples, splits, weights and cached pixels, causal padding and rejection of changed source volumes.
+
+Stride 4 is an experiment, not evidence of improved motion use. Compare its true-history/repeated-frame difference and validation Dice to stride 2. A longer span may expose motion but may also make correspondence harder. Frame-0 padding still limits history near the start of each source sequence.
+
+Verified prepared cache: 400 training / 100 validation targets, 102 source sequences, 3241 context frames (127 added). All 3114 existing cached frames and target manifest bytes were checked unchanged. A real stride-4 window including newly added history matched archive preprocessing, GUI inference and native evaluator output. No training steps were run.

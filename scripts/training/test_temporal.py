@@ -33,6 +33,8 @@ class TemporalRegression(unittest.TestCase):
 
     def test_stride_two_indices_and_cache_span(self):
         self.assertEqual(causal_indices(12,5,2),[4,6,8,10,12])
+        self.assertEqual(causal_indices(20,5,4),[4,8,12,16,20])
+        self.assertEqual(causal_indices(7,5,4),[0,0,0,3,7])
         self.assertEqual(causal_indices(3,5,2),[0,0,0,1,3])
         self.assertEqual(causal_indices(9,1,2),[9])
         for stride in [0,-1]:
