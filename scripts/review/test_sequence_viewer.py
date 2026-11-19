@@ -24,6 +24,14 @@ class ViewerRegression(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app=QApplication.instance() or QApplication([]);torch.set_num_threads(2)
+        cls.preferences=tempfile.TemporaryDirectory();cls.old_settings=os.environ.get('ECHO_AI_GUI_SETTINGS')
+        os.environ['ECHO_AI_GUI_SETTINGS']=str(Path(cls.preferences.name)/'settings.ini')
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.old_settings is None:os.environ.pop('ECHO_AI_GUI_SETTINGS',None)
+        else:os.environ['ECHO_AI_GUI_SETTINGS']=cls.old_settings
+        cls.preferences.cleanup()
 
     def archive(self,root):
         path=root/'source.zip'
@@ -141,6 +149,40 @@ class ViewerRegression(unittest.TestCase):
                 early=media.context(0,3)
                 for frame in early:np.testing.assert_array_equal(frame,media.frame(0))
             finally:media.close()
+
+    def test_demo_restores_tools_and_freezes_model_until_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);archive=self.archive(root);checkpoint=root/'model.pt';self.checkpoint(checkpoint,stride=2)
+            window=SequenceViewer(root);window.select_model(checkpoint)
+            try:
+                window.show();window.open_source(archive);self.wait_idle(window)
+                window.resize(1100,750);self.app.processEvents()
+                window.layout_mode.setCurrentIndex(2);window.seek(5)
+                window.set_demo(True);window.pause();self.wait_idle(window)
+                self.assertTrue(window.demo_active);self.assertTrue(window.isFullScreen())
+                self.assertTrue(window.tool_dock.isHidden());self.assertTrue(window.normal_header.isHidden())
+                self.assertEqual(window.result['context_indices'],[1,3,5])
+                self.assertNotIn('controls',window.result)
+                old=window.segmenter
+                self.checkpoint(checkpoint,epoch=3,stride=2)
+                stat=checkpoint.stat();os.utime(checkpoint,ns=(stat.st_atime_ns,stat.st_mtime_ns+10000000))
+                window.seek(6);self.wait_idle(window)
+                self.assertIs(window.segmenter,old);self.assertEqual(window.segmenter.info['epoch'],2)
+                window.tick();self.wait_idle(window)
+                self.assertEqual(window.index,0);self.assertEqual(window.result['context_indices'],[0,0,0])
+                window.set_demo(False);self.app.processEvents()
+                self.assertFalse(window.auto.isChecked());self.assertFalse(window.timer.isActive())
+                self.assertFalse(window.tool_dock.isHidden());self.assertEqual(window.layout_mode.currentIndex(),2)
+                self.assertFalse(window.isFullScreen())
+                window.predict();self.wait_idle(window)
+                self.assertEqual(window.segmenter.info['epoch'],3)
+                self.assertIsNot(window.segmenter,old)
+                window.close();self.app.processEvents();window.show();self.app.processEvents()
+                self.assertIsNone(window.media);self.assertIsNone(window.result)
+            finally:
+                window.pause()
+                if window.busy:self.wait_idle(window)
+                window.close();self.app.processEvents()
 
     def test_main_window_opens_archive_in_sequence_viewer(self):
         from echo_ai.gui.window import Window

@@ -30,23 +30,26 @@ class SourceJob(QThread):
 class SequencePredictionJob(QThread):
     predicted=Signal(object,object,int)
     failed=Signal(str)
-    def __init__(self,path,segmenter,media,index,parent=None):
-        super().__init__(parent);self.path=str(path);self.segmenter=segmenter;self.media=media;self.index=index
+    def __init__(self,path,segmenter,media,index,parent=None,freeze_checkpoint=False):
+        super().__init__(parent);self.path=str(path);self.segmenter=segmenter;self.media=media;self.index=index;self.freeze_checkpoint=freeze_checkpoint
 
     def run(self):
         try:
             from .inference import Segmenter
-            resolved=str(Path(self.path).resolve());stat=Path(self.path).stat()
-            if (self.segmenter is None or self.segmenter.path!=resolved
-                    or getattr(self.segmenter,'signature',None)!=(stat.st_size,stat.st_mtime_ns)):
-                self.segmenter=Segmenter(resolved)
+            resolved=str(Path(self.path).resolve())
+            reuse=self.freeze_checkpoint and self.segmenter is not None and self.segmenter.path==resolved
+            if not reuse:
+                stat=Path(self.path).stat()
+                if (self.segmenter is None or self.segmenter.path!=resolved
+                        or getattr(self.segmenter,'signature',None)!=(stat.st_size,stat.st_mtime_ns)):
+                    self.segmenter=Segmenter(resolved)
             model=self.segmenter
             if model.temporal:
                 if not self.media.is_sequence and model.sequence_length>1:
                     raise ValueError('Для ConvLSTM откройте видео или NIfTI-последовательность')
                 indices=causal_indices(self.index,model.sequence_length,model.frame_stride)
                 frames=self.media.context(self.index,model.sequence_length,model.frame_stride)
-                result=model.predict_sequence(frames,return_probabilities=True,return_controls=True)
+                result=model.predict_sequence(frames,return_probabilities=True,return_controls=not self.freeze_checkpoint)
                 result['context_indices']=indices
             else:
                 result=model.predict(self.media.frame(self.index),return_probabilities=True)

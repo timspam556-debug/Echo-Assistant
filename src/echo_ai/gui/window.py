@@ -9,11 +9,13 @@ from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QPushButton, QFileDialog, QLabel, QComboBox, QSlider, QSpinBox,
-    QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog, QSplitter,
-    QPlainTextEdit, QScrollArea, QCheckBox)
+    QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog,
+    QPlainTextEdit, QCheckBox)
 from .media import Media, distance
 from .canvas import Canvas
 from .echonet import load_tracings
+from .workbench_ui import ToolPanel,add_tool_dock,adapt_dock,compact_form,style_window,model_title
+from .ui_paths import data_start,data_root,remember_source,choose_data_root
 
 
 class PredictionJob(QThread):
@@ -46,7 +48,7 @@ class PredictionJob(QThread):
 class Window(QMainWindow):
     def __init__(self, root):
         super().__init__()
-        self.root = root
+        self.root = Path(root)
         self.media = self.segmenter = self.job = None
         self.index, self.states = 0, {}
         self.probabilities = {}
@@ -57,17 +59,20 @@ class Window(QMainWindow):
         self.references = {}
         self.reference_source = None
         self.setWindowTitle("Echo AI · рабочая панель")
-        self.resize(1380, 900)
+        self.resize(1280, 820)
+        self.setMinimumSize(720,520)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.canvas = Canvas()
+        self.canvas.setMinimumSize(320,220)
         self.canvas.changed.connect(self.edited)
         self.build()
         self.scan_models()
+        style_window(self)
         self.shortcuts = []
         for key, callback in (("Left", lambda: self.move(-1)), ("Right", lambda: self.move(1)),
                               ("Space", self.play), ("Ctrl+Z", self.canvas.undo),
-                              ("Ctrl+S", self.export)):
+                              ("Ctrl+S", self.export), ("F11", self.open_demo)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(callback)
             self.shortcuts.append(shortcut)
@@ -83,31 +88,39 @@ class Window(QMainWindow):
         self.setCentralWidget(central)
         main = QVBoxLayout(central)
         top = QHBoxLayout()
-        self.open_button = self.button("Открыть файл", self.open_file, top)
-        self.button("Видео / ConvLSTM / архив", self.open_sequence_viewer, top)
-        self.button("Открыть работу…", self.load_session, top)
-        self.models = QComboBox()
-        self.models.setMinimumWidth(260)
-        top.addWidget(self.models, 1)
-        self.button("Добавить модель .pt", self.add_model, top)
+        self.open_button = self.button("Открыть файл…", self.open_file, top)
+        self.button("Видео и архивы", self.open_sequence_viewer, top)
         self.predict_button = self.button("Обработать кадр", self.predict, top)
-        self.button("Сохранить работу…", self.export, top)
+        self.predict_button.setProperty('primary',True)
+        top.addStretch()
+        self.button("Демонстрация", self.open_demo, top)
+        self.tools_button = self.button("Инструменты", lambda:self.tool_dock.setVisible(not self.tool_dock.isVisible()), top)
+        self.tools_button.setCheckable(True);self.tools_button.setChecked(True)
         main.addLayout(top)
-        self.file_info = QLabel("Сначала откройте файл. Исходные данные не изменяются.")
-        self.file_info.setWordWrap(True)
-        main.addWidget(self.file_info)
-        splitter = QSplitter()
-        splitter.addWidget(self.canvas)
-        side = QWidget()
-        sidebar = QVBoxLayout(side)
+        self.file_info = QLabel("Откройте снимок для работы или видео для демонстрации.")
+        self.file_info.setWordWrap(True);main.addWidget(self.file_info)
+        main.addWidget(self.canvas,1)
+        self.side_tools=ToolPanel()
+        model_page=self.side_tools.add_page('Модель')
+        self.models=QComboBox();self.models.setMinimumWidth(0)
+        self.models.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.models.setMinimumContentsLength(15);model_page.addWidget(self.models)
+        self.button('Выбрать веса .pt…',self.add_model,model_page)
+        model_note=QLabel('Выберите модель и нажмите «Обработать кадр». Для видео с историей кадров откройте просмотрщик последовательностей.')
+        model_note.setWordWrap(True);model_page.addWidget(model_note);model_page.addStretch()
+        annotation_page=self.side_tools.add_page('Разметка')
+        display_page=self.side_tools.add_page('Отображение')
+        measure_page=self.side_tools.add_page('Измерения')
+        file_page=self.side_tools.add_page('Файл и настройки')
         tools = QGroupBox("Разметка и измерения")
         form = QFormLayout(tools)
+        compact_form(form)
         self.tools = QComboBox()
         self.tools.addItems(["Просмотр", "Кисть", "Ластик", "Полигон", "Расстояние", "Метка"])
         self.tools.currentTextChanged.connect(self.set_tool)
         form.addRow("Инструмент", self.tools)
         self.classes = QComboBox()
-        self.classes.addItems(["Класс 1 · зелёный", "Класс 2 · жёлтый", "Класс 3 · синий", "Класс 4 · розовый"])
+        self.classes.addItems(["1 · ЛЖ · зелёный", "2 · ЛП · жёлтый", "3 · ПП · синий", "4 · ПЖ · розовый"])
         self.classes.currentIndexChanged.connect(lambda n: setattr(self.canvas, "label", n+1))
         form.addRow("Класс", self.classes)
         self.brush = QSpinBox()
@@ -120,6 +133,10 @@ class Window(QMainWindow):
         opacity.setValue(40)
         opacity.valueChanged.connect(self.set_alpha)
         form.addRow("Маска", opacity)
+        display_box=QGroupBox("Обработка и отображение масок")
+        display_form=QFormLayout(display_box);compact_form(display_form)
+        annotation_form=form
+        form=display_form
         self.threshold = QDoubleSpinBox()
         self.threshold.setDecimals(2)
         self.threshold.setRange(.01, .99)
@@ -157,6 +174,8 @@ class Window(QMainWindow):
         cosmetic_button = QPushButton("Применить косметику к кадру")
         cosmetic_button.clicked.connect(self.apply_cosmetics)
         form.addRow(cosmetic_button)
+        display_page.addWidget(display_box)
+        form=annotation_form
         self.phase = QComboBox()
         self.phase.addItems(["Не задана", "ED · конец диастолы", "ES · конец систолы"])
         self.phase.currentTextChanged.connect(self.set_phase)
@@ -172,9 +191,11 @@ class Window(QMainWindow):
         clear = QPushButton("Очистить разметку кадра")
         clear.clicked.connect(self.clear_frame)
         form.addRow(clear)
-        sidebar.addWidget(tools)
+        annotation_page.addWidget(tools)
+        annotation_page.addStretch()
         reference_box = QGroupBox("Отображение и эталон ЛЖ")
         reference_form = QFormLayout(reference_box)
+        compact_form(reference_form)
         self.overlay = QComboBox()
         self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок", "Вероятность ЛЖ"])
         self.overlay.currentTextChanged.connect(self.set_overlay)
@@ -207,9 +228,11 @@ class Window(QMainWindow):
         legend = QLabel("Голубой — эталон ЛЖ (только чтение). В сравнении — голубой контур поверх рабочей маски. Кисть меняет только рабочую маску.")
         legend.setWordWrap(True)
         reference_form.addRow(legend)
-        sidebar.addWidget(reference_box)
+        display_page.addWidget(reference_box)
+        display_page.addStretch()
         scale_box = QGroupBox("Масштаб исходного изображения")
         scale_form = QFormLayout(scale_box)
+        compact_form(scale_form)
         self.sx, self.sy = QDoubleSpinBox(), QDoubleSpinBox()
         for widget in (self.sx, self.sy):
             widget.setDecimals(6)
@@ -229,30 +252,28 @@ class Window(QMainWindow):
         self.scale_info = QLabel("Без калибровки: px и px²")
         self.scale_info.setWordWrap(True)
         scale_form.addRow(self.scale_info)
-        sidebar.addWidget(scale_box)
+        measure_page.addWidget(scale_box)
         self.metrics = QPlainTextEdit()
         self.metrics.setReadOnly(True)
         self.metrics.setMinimumHeight(140)
-        sidebar.addWidget(self.metrics)
+        measure_page.addWidget(self.metrics)
         hint = QLabel("Колесо — увеличение; средняя кнопка — перемещение.\n"
                       "Полигон: точки левой кнопкой; Enter или правая — залить; Esc — отменить.\n"
                       "Расстояние: две точки. Метка: точка и подпись.\n"
-                      "Классы 1–4 не имеют подтверждённых анатомических названий.\n"
                       "Площади и расстояния — геометрия, не клиническое заключение.")
         hint.setWordWrap(True)
-        sidebar.addWidget(hint)
-        sidebar.addStretch()
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(side)
-        scroll.setMinimumWidth(340)
-        splitter.addWidget(scroll)
-        splitter.setStretchFactor(0, 1)
-        main.addWidget(splitter, 1)
+        measure_page.addWidget(hint);measure_page.addStretch()
+        self.button('Открыть сохранённую работу…',self.load_session,file_page)
+        self.button('Сохранить работу…',self.export,file_page)
+        self.data_folder=QLabel(str(data_root()));self.data_folder.setWordWrap(True)
+        file_page.addWidget(QLabel('Папка данных'));file_page.addWidget(self.data_folder)
+        self.button('Изменить папку данных…',self.choose_data_folder,file_page)
+        self.tool_dock=add_tool_dock(self,self.side_tools)
+        self.tool_dock.visibilityChanged.connect(self.tools_button.setChecked)
         playback = QHBoxLayout()
-        self.button("◀ Кадр", lambda: self.move(-1), playback)
-        self.play_button = self.button("▶ Пуск", self.play, playback)
-        self.button("Кадр ▶", lambda: self.move(1), playback)
+        self.button("Назад", lambda: self.move(-1), playback)
+        self.play_button = self.button("Пуск", self.play, playback)
+        self.button("Вперёд", lambda: self.move(1), playback)
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, 0)
         self.slider.valueChanged.connect(self.seek)
@@ -264,35 +285,46 @@ class Window(QMainWindow):
         self.position = QLabel("Кадр —")
         playback.addWidget(self.position)
         main.addLayout(playback)
-        interval = QHBoxLayout()
-        self.start, self.end = QSpinBox(), QSpinBox()
-        for widget in (self.start, self.end):
-            widget.setRange(0, 0)
-            widget.valueChanged.connect(self.range_changed)
-        interval.addWidget(QLabel("Диапазон, включительно (кадры с 0):"))
-        interval.addWidget(self.start)
-        self.button("Начало здесь", lambda: self.start.setValue(self.index), interval)
-        interval.addWidget(self.end)
-        self.button("Конец здесь", lambda: self.end.setValue(self.index), interval)
-        self.button("Весь файл", self.full_range, interval)
-        self.button("Отобрать кадр", self.select_frame, interval)
-        interval.addWidget(QLabel("Скорость просмотра, кадров/с:"))
-        self.fps = QDoubleSpinBox()
-        self.fps.setRange(1, 120)
-        self.fps.setValue(25)
-        self.fps.valueChanged.connect(lambda v: self.timer.setInterval(max(1, round(1000/v))))
-        interval.addWidget(self.fps)
-        main.addLayout(interval)
+        interval_box=QGroupBox('Диапазон и воспроизведение');interval=QFormLayout(interval_box);compact_form(interval)
+        self.start,self.end=QSpinBox(),QSpinBox()
+        for widget in (self.start,self.end):
+            widget.setRange(0,0);widget.valueChanged.connect(self.range_changed)
+        interval.addRow('Первый кадр',self.start);interval.addRow('Последний кадр',self.end)
+        self.button('Начало на текущем кадре',lambda:self.start.setValue(self.index),file_page)
+        self.button('Конец на текущем кадре',lambda:self.end.setValue(self.index),file_page)
+        self.button('Весь файл',self.full_range,file_page)
+        self.button('Отобрать кадр',self.select_frame,file_page)
+        self.fps=QDoubleSpinBox();self.fps.setRange(1,120);self.fps.setValue(25)
+        self.fps.valueChanged.connect(lambda v:self.timer.setInterval(max(1,round(1000/v))))
+        interval.addRow('Скорость, кадров/с',self.fps);file_page.addWidget(interval_box);file_page.addStretch()
         self.statusBar().showMessage("CPU · максимум 2 потока для модели · запуск только по кнопке")
+
+    def resizeEvent(self,event):
+        super().resizeEvent(event);adapt_dock(self)
+
+    def choose_data_folder(self):
+        folder=choose_data_root(self)
+        if folder:self.data_folder.setText(str(folder))
+
+    def open_demo(self):
+        self.open_sequence_viewer()
+        viewer=self.sequence_window
+        path=self.models.currentData()
+        if path:viewer.select_model(path)
+        if self.media is not None:viewer.open_source(str(self.media.path))
+        viewer.set_demo(True)
 
     def log(self, action, **details):
         self.events.append({"time_utc": datetime.now(timezone.utc).isoformat(),
                             "action": action, "frame": self.index, **details})
 
     def scan_models(self):
-        for folder in ("models", "outputs/training/binary", "outputs/training/multiclass", "outputs/training/experiments", "outputs/training/temporal"):
-            for p in sorted((self.root/folder).rglob("*.pt")):
-                self.models.addItem(str(p.relative_to(self.root)), str(p))
+        paths=[]
+        for folder in ('models','outputs/training/binary','outputs/training/multiclass','outputs/training/experiments','outputs/training/temporal'):
+            paths.extend(p for p in (self.root/folder).rglob('*.pt') if p.name in ('best.pt','last.pt') or folder=='models')
+        for p in sorted(set(paths),key=lambda p:('temporal' not in p.parts,-p.stat().st_mtime)):
+            self.models.addItem(model_title(p),str(p))
+            self.models.setItemData(self.models.count()-1,str(p),Qt.ItemDataRole.ToolTipRole)
 
     def open_sequence_viewer(self,path=None):
         from .sequence_viewer import SequenceViewer
@@ -302,7 +334,7 @@ class Window(QMainWindow):
         if isinstance(path,(str,Path)):self.sequence_window.open_source(path)
 
     def add_model(self):
-        name, _ = QFileDialog.getOpenFileName(self, "Выберите доверенный checkpoint U-Net", str(self.root), "PyTorch (*.pt *.pth)")
+        name, _ = QFileDialog.getOpenFileName(self, "Выберите доверенный checkpoint U-Net", str(self.root/"outputs/training"), "PyTorch (*.pt *.pth)")
         if name:
             self.models.addItem(Path(name).name, name)
             self.models.setCurrentIndex(self.models.count()-1)
@@ -327,7 +359,7 @@ class Window(QMainWindow):
         if isinstance(path_override, str):
             name = path_override
         else:
-            name, _ = QFileDialog.getOpenFileName(self, "Открыть исследование", str(self.root),
+            name, _ = QFileDialog.getOpenFileName(self, "Открыть исследование", str(data_start()),
                 "Поддерживаемые (*.mp4 *.avi *.mov *.mkv *.webm *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.nii *.nii.gz *.npz *.dcm *.dicom *.z?? *.change2zip *.zip)")
         if not name:
             return
@@ -354,6 +386,7 @@ class Window(QMainWindow):
         if self.media:
             self.media.close()
         self.media = candidate
+        remember_source(name)
         self.references = {}
         self.reference_source = None
         self.canvas.reference = None
@@ -403,7 +436,7 @@ class Window(QMainWindow):
         if self.busy:
             return
         self.pause()
-        name, _ = QFileDialog.getOpenFileName(self, "Открыть session.json", str(self.root), "Работа Echo AI (*.json)")
+        name, _ = QFileDialog.getOpenFileName(self, "Открыть session.json", str(data_start()), "Работа Echo AI (*.json)")
         if not name:
             return
         try:
@@ -721,7 +754,7 @@ class Window(QMainWindow):
 
     def pause(self):
         self.timer.stop()
-        self.play_button.setText("▶ Пуск")
+        self.play_button.setText("Пуск")
 
     def play(self):
         if not self.media or self.busy:
@@ -883,7 +916,7 @@ class Window(QMainWindow):
         if not self.media or self.busy:
             return False
         self.pause()
-        base = QFileDialog.getExistingDirectory(self, "Куда сохранить работу")
+        base = QFileDialog.getExistingDirectory(self, "Куда сохранить работу", str(data_root()))
         if not base:
             return False
         out = Path(base)/("echo_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
