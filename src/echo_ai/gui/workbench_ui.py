@@ -62,6 +62,8 @@ def style_window(window):
         QGroupBox { border:1px solid #34465d; border-radius:6px; margin-top:12px; padding:12px 8px 8px; }
         QGroupBox::title { subcontrol-origin:margin; left:10px; padding:0 5px; }
         QScrollArea, QStackedWidget { border:0; }
+        QHeaderView::section { background:#233248; color:#e7edf5; border:1px solid #394d66; padding:4px; }
+        QTableWidget { gridline-color:#394d66; background:#131c2a; color:#e7edf5; border:1px solid #394d66; }
         QPlainTextEdit { background:#0c1420; border:1px solid #34465d; border-radius:4px; }
         QSlider::groove:horizontal { height:5px; background:#33445b; border-radius:2px; }
         QSlider::handle:horizontal { background:#20b9b1; width:13px; margin:-5px 0; border-radius:5px; }

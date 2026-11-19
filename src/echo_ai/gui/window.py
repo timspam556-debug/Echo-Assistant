@@ -15,6 +15,7 @@ from .media import Media, distance
 from .canvas import Canvas
 from .echonet import load_tracings
 from .workbench_ui import ToolPanel,add_tool_dock,adapt_dock,compact_form,style_window,model_title
+from .measurement_panel import MeasurementPanel
 from .ui_paths import data_start,data_root,remember_source,choose_data_root
 
 
@@ -230,6 +231,9 @@ class Window(QMainWindow):
         reference_form.addRow(legend)
         display_page.addWidget(reference_box)
         display_page.addStretch()
+        self.measurement_panel=MeasurementPanel(calibration=False)
+        self.measurement_panel.changed.connect(self.measurement_changed)
+        measure_page.addWidget(self.measurement_panel)
         scale_box = QGroupBox("Масштаб исходного изображения")
         scale_form = QFormLayout(scale_box)
         compact_form(scale_form)
@@ -703,13 +707,21 @@ class Window(QMainWindow):
             self.reference_info.setText(f"Эталон ЛЖ: кадр {self.index}. Размечены: {', '.join(map(str, sorted(self.references)))}")
         else:
             self.reference_info.setText("Эталонной разметки этого кадра нет" if self.reference_source else "Эталон не загружен")
+        self.canvas.preview_mask=self.measurement_panel.set_input(self.canvas.state['mask'],self.spacing,
+            dict(source=str(self.media.path),frame_index=self.index,model=self.canvas.state.get('model'),
+                 timestamp_seconds=self.index/self.media.fps if self.media.fps else None,edited=bool(self.canvas.state.get('edited'))))
+        active=self.measurement_panel.measure_mode.isChecked()
+        normalized=active and self.measurement_panel.options().enabled
+        self.canvas.preview_title=('Нормализованная маска' if normalized and self.measurement_panel.preview.currentIndex()==0 else 'Исходная рабочая маска') if active else ''
+        measurement_mask=self.measurement_panel.processed if active else self.canvas.state['mask']
         unit = "мм" if self.spacing else "px"
         result = [f"Отрезок {i+1}: {distance(line, self.spacing):.2f} {unit}" for i, line in enumerate(self.canvas.state["lines"])]
         factor = self.spacing[0]*self.spacing[1] if self.spacing else 1
         for k in range(1, 5):
-            area = int((self.canvas.state["mask"] == k).sum())
+            area = int((measurement_mask == k).sum())
             if area:
                 result.append(f"Площадь класса {k}: {area*factor:.2f} {unit}²")
+        if active:result.append('Площади: '+('нормализованная маска' if normalized else 'исходная маска'))
         info = self.canvas.state.get("model")
         if info:
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
@@ -728,6 +740,7 @@ class Window(QMainWindow):
                 denominator = int(pred.sum()+truth.sum())
                 dice = 2*int((pred & truth).sum())/denominator if denominator else 1.0
                 kind = "рабочая маска с правками" if self.canvas.state.get("edited") else "предсказание"
+                if normalized:kind+="; до нормализации"
                 result.append(f"Dice ЛЖ / класс {label} ({kind}): {dice:.4f}")
                 if info.get("outputs") == 1:
                     result.append(f"Порог: {threshold:.2f}")
@@ -790,8 +803,17 @@ class Window(QMainWindow):
             self.start.setValue(0)
             self.end.setValue(self.media.count-1)
 
+    def measurement_changed(self):
+        panel=self.measurement_panel
+        if panel.measure_mode.isChecked() and self.tools.currentText() in ('Кисть','Ластик','Полигон'):
+            self.tools.setCurrentText('Просмотр')
+        if self.media is not None:self.refresh()
+        elif not panel.measure_mode.isChecked():self.canvas.preview_mask=None;self.canvas.preview_title='';self.canvas.update()
+
     def set_tool(self, name):
         self.pause()
+        if name in ('Кисть','Ластик','Полигон') and self.measurement_panel.measure_mode.isChecked():
+            self.measurement_panel.measure_mode.setChecked(False)
         self.canvas.tool = name
         if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок", "Вероятность ЛЖ"):
             self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")

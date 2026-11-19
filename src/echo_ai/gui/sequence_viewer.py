@@ -10,6 +10,7 @@ from .sequence_jobs import SourceJob,SequencePredictionJob
 from .media import display_rgb
 from .canvas import COLORS
 from .workbench_ui import ToolPanel,add_tool_dock,adapt_dock,compact_form,style_window,model_title
+from .measurement_panel import MeasurementPanel
 from .ui_paths import data_start,data_root,remember_source,choose_data_root
 
 
@@ -106,8 +107,11 @@ class SequenceViewer(QMainWindow):
         self.fps=QDoubleSpinBox();self.fps.setRange(.5,120);self.fps.setValue(25);self.fps.setDecimals(1)
         self.fps.valueChanged.connect(lambda v:self.timer.setInterval(max(1,round(1000/v))))
         form.addRow('Скорость просмотра, FPS',self.fps);view_page.addLayout(form)
-        note=QLabel('F11 — демонстрация, Esc — выход, пробел — пуск/пауза.\nМаски показаны без косметики. Отсутствие разметки не подтверждает отсутствие сердца.\nВ режиме модели скорость показа ограничена временем обработки кадра.')
+        note=QLabel('F11 — демонстрация, Esc — выход, пробел — пуск/пауза.\nНормализация масок доступна в разделе измерений. Отсутствие разметки не подтверждает отсутствие сердца.\nВ режиме модели скорость показа ограничена временем обработки кадра.')
         note.setWordWrap(True);view_page.addWidget(note);view_page.addStretch()
+        measurement_page=self.side_tools.add_page('Измерения и нормализация')
+        self.measurement_panel=MeasurementPanel();measurement_page.addWidget(self.measurement_panel);measurement_page.addStretch()
+        self.measurement_panel.changed.connect(self.render)
         self.tool_dock=add_tool_dock(self,self.side_tools)
         self.tool_dock.visibilityChanged.connect(self.tools_button.setChecked)
         self.side_tools.navigation.setCurrentIndex(1)
@@ -230,6 +234,8 @@ class SequenceViewer(QMainWindow):
     def source_loaded(self,media,archive):
         old_media,old_archive=self.media,self.archive
         self.media,self.archive=media,archive
+        self.measurement_panel.source_spacing(media.spacing)
+        self.measurement_panel.set_input(None)
         remember_source(media.path)
         if old_media is not None:old_media.close()
         if old_archive is not None and old_archive is not archive:old_archive.close()
@@ -366,6 +372,13 @@ class SequenceViewer(QMainWindow):
             else:
                 mask=self.result['mask']
                 title='ConvLSTM' if self.segmenter is not None and self.segmenter.temporal else 'U-Net · один кадр'
+        context=dict(source=str(self.media.path),archive_entry=getattr(self.media,'entry',None),frame_index=self.index,
+                     timestamp_seconds=self.index/self.media.fps if self.media.fps else None,
+                     model=self.segmenter.info if self.segmenter else None,comparison_mode=title) if self.media else {}
+        processed=self.measurement_panel.set_input(mask,context=context)
+        if self.measurement_panel.measure_mode.isChecked() and mask is not None:
+            mask=processed
+            title+=' · '+('нормализовано' if self.measurement_panel.options().enabled and self.measurement_panel.preview.currentIndex()==0 else 'исходная маска')
         if not self.mask_visible.isChecked():mask=None
         self.paint_panel(self.panels[1],mask);self.captions[1].setText(title)
 
@@ -380,6 +393,7 @@ class SequenceViewer(QMainWindow):
         if self.media is not None:self.media.close()
         if self.archive is not None:self.archive.close()
         self.media=self.archive=self.image=self.reference=self.result=None
+        self.measurement_panel.set_input(None)
         self.series.blockSignals(True);self.series.clear();self.series.blockSignals(False)
         for panel in self.panels:panel.clear();panel.setText('Откройте последовательность')
         self.summary.setText('Откройте видео или часть архива.');self.enable_controls()

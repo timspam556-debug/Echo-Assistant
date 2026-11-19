@@ -18,6 +18,7 @@ class Canvas(QWidget):
         self.setMouseTracking(True)
         self.image = self.state = None
         self.reference = None
+        self.preview_mask=None;self.preview_title=""
         self.probability = None
         self.overlay_mode = "Рабочая маска"
         self.tool, self.label, self.radius = "Просмотр", 1, 8
@@ -29,6 +30,7 @@ class Canvas(QWidget):
 
     def set_frame(self, image, state):
         self.image, self.state = image, state
+        self.preview_mask=None;self.preview_title=""
         self.pending, self.last = [], None
         self.undo_stack = []
         self.update()
@@ -80,7 +82,7 @@ class Canvas(QWidget):
             colors = np.array([[0, 0, 255], [0, 255, 255], [255, 255, 0], [255, 0, 0]])
             heat = np.stack([np.interp(values, stops, colors[:, k]) for k in range(3)], axis=-1)
             rgb = np.ascontiguousarray(((1-self.alpha)*rgb+self.alpha*heat).astype(np.uint8))
-        mask = self.state["mask"]
+        mask = self.preview_mask if self.preview_mask is not None else self.state["mask"]
         for k in range(1, 5):
             select = (mask == k) & (self.overlay_mode in ("Рабочая маска", "Сравнение"))
             rgb[select] = ((1-self.alpha)*rgb[select]+self.alpha*np.array(COLORS[k])).astype(np.uint8)
@@ -97,6 +99,8 @@ class Canvas(QWidget):
         qimg = QImage(rgb.data, rgb.shape[1], rgb.shape[0], rgb.strides[0], QImage.Format.Format_RGB888).copy()
         scale, origin = self.transform()
         p.drawImage(QRectF(origin.x(), origin.y(), rgb.shape[1]*scale, rgb.shape[0]*scale), qimg)
+        if self.preview_title:
+            p.setPen(QColor("#ffffff"));p.drawText(12,24,self.preview_title)
         def screen(point):
             return origin+QPointF(*point)*scale
         p.setPen(QPen(QColor("#ffdf70"), 2))
