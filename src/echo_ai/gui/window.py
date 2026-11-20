@@ -35,11 +35,15 @@ class PredictionJob(QThread):
                     or getattr(self.segmenter,'signature',None)!=(stat.st_size,stat.st_mtime_ns)):
                 self.segmenter = Segmenter(self.path)
             if self.segmenter.temporal:
-                if self.media is None:raise ValueError('Для ConvLSTM откройте последовательность')
-                frames=self.media.context(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
-                result=self.segmenter.predict_sequence(frames,return_probabilities=True)
-                from echo_ai.temporal_context import causal_indices
-                result['context_indices']=causal_indices(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
+                if self.media is not None and self.media.is_sequence and self.media.count>1:
+                    frames=self.media.context(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
+                    result=self.segmenter.predict_sequence(frames,return_probabilities=True)
+                    from echo_ai.temporal_context import causal_indices
+                    indices=causal_indices(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
+                    result.update(context_indices=indices,input_mode='causal_sequence',history_available=len(set(indices))>1)
+                else:
+                    result=self.segmenter.predict(self.image,return_probabilities=True)
+                    result['context_indices']=[self.index or 0]*self.segmenter.sequence_length
             else:result=self.segmenter.predict(self.image,return_probabilities=True)
             self.result.emit(result, self.segmenter)
         except Exception as exc:
@@ -776,7 +780,8 @@ class Window(QMainWindow):
         if info:
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
             if info.get('temporal'):
-                result.append(f"ConvLSTM: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
+                if info.get('input_mode')=='repeated_frame':result.append(f"ConvLSTM: повтор снимка ×{info['sequence_length']}; без истории движения")
+                else:result.append(f"ConvLSTM: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
         if reference is not None:
@@ -968,10 +973,11 @@ class Window(QMainWindow):
         self.canvas.state["mask"] = result["mask"]
         self.canvas.state["threshold"] = segmenter.threshold
         self.canvas.state["model"] = segmenter.info.copy()
-        if 'context_indices' in result:self.canvas.state['model']['context_indices']=result['context_indices']
+        for key in ['context_indices','input_mode','history_available','repeated_frame_count']:
+            if key in result:self.canvas.state['model'][key]=result[key]
         self.canvas.state["edited"] = False
         self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
-        self.log("segmentation", model=segmenter.info)
+        self.log("segmentation", model=self.canvas.state["model"])
         self.edited()
 
     def prediction_finished(self):

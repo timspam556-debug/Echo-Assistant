@@ -45,12 +45,14 @@ class SequencePredictionJob(QThread):
                     self.segmenter=Segmenter(resolved)
             model=self.segmenter
             if model.temporal:
-                if not self.media.is_sequence and model.sequence_length>1:
-                    raise ValueError('Для ConvLSTM откройте видео или NIfTI-последовательность')
-                indices=causal_indices(self.index,model.sequence_length,model.frame_stride)
-                frames=self.media.context(self.index,model.sequence_length,model.frame_stride)
-                result=model.predict_sequence(frames,return_probabilities=True,return_controls=not self.freeze_checkpoint)
-                result['context_indices']=indices
+                if self.media.is_sequence and self.media.count>1:
+                    indices=causal_indices(self.index,model.sequence_length,model.frame_stride)
+                    frames=self.media.context(self.index,model.sequence_length,model.frame_stride)
+                    result=model.predict_sequence(frames,return_probabilities=True,return_controls=not self.freeze_checkpoint)
+                    result.update(context_indices=indices,input_mode='causal_sequence',history_available=len(set(indices))>1)
+                else:
+                    result=model.predict(self.media.frame(self.index),return_probabilities=True,return_controls=not self.freeze_checkpoint)
+                    result['context_indices']=[self.index]*model.sequence_length
             else:
                 result=model.predict(self.media.frame(self.index),return_probabilities=True)
                 result['context_indices']=[self.index]

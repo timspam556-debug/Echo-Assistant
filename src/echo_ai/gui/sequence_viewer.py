@@ -342,8 +342,10 @@ class SequenceViewer(QMainWindow):
         self.position.setText(f'Кадр {index}/{self.media.count-1} · размер {self.image.shape[1]}×{self.image.shape[0]}')
         info=segmenter.info
         kind=f'ConvLSTM, окно {segmenter.sequence_length}, шаг {segmenter.frame_stride}' if segmenter.temporal else 'U-Net, один кадр'
+        if result.get('input_mode')=='repeated_frame':kind=f'ConvLSTM · повтор снимка ×{segmenter.sequence_length}'
         indices=result.get('context_indices',[index])
         self.model_info.setText(f'{kind} · эпоха {info.get("epoch")}\nКадры: {", ".join(map(str,indices))}')
+        if result.get('input_mode')=='repeated_frame':self.model_info.setText(self.model_info.text()+'\nРеальной истории движения нет.')
         self.model_info.setToolTip(str(segmenter.path))
         self.demo_title.setText(f'ECHO AI  /  {kind}  /  эпоха {info.get("epoch")}')
         self.render()
@@ -379,9 +381,15 @@ class SequenceViewer(QMainWindow):
             else:
                 mask=self.result['mask']
                 title='ConvLSTM' if self.segmenter is not None and self.segmenter.temporal else 'U-Net · один кадр'
+        if self.result and self.result.get('input_mode')=='repeated_frame' and self.mode.currentIndex()!=1:
+            title=f'ConvLSTM · повтор снимка ×{self.segmenter.sequence_length}'
         context=dict(source=str(self.media.path),archive_entry=getattr(self.media,'entry',None),frame_index=self.index,
                      timestamp_seconds=self.index/self.media.fps if self.media.fps else None,
-                     model=self.segmenter.info if self.segmenter else None,comparison_mode=title) if self.media else {}
+                     model=self.segmenter.info if self.segmenter else None,comparison_mode=title,
+                     input_mode=self.result.get('input_mode') if self.result else None,
+                     context_indices=self.result.get('context_indices') if self.result else None,
+                     history_available=self.result.get('history_available') if self.result else None,
+                     repeated_frame_count=self.result.get('repeated_frame_count') if self.result else None) if self.media else {}
         processed=self.measurement_panel.set_input(mask,context=context)
         if self.measurement_panel.measure_mode.isChecked() and mask is not None:
             mask=processed

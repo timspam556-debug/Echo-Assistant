@@ -61,7 +61,7 @@ Here 40 is the final total epoch, not an extra 40.
 
 ## Inspect temporal results
 
-Use `python echo_sequence_viewer.py` for causal video/NIfTI inference and direct multipart CardiacUDC browsing. Select a temporal checkpoint and a sequence; the GUI uses its configured history window and offers single/repeated-frame controls. See [viewer instructions](SEQUENCE_VIEWER.md). An isolated still image cannot supply history for a multi-frame checkpoint. The main GUI and video annotation editor also support real causal windows.
+Use `python echo_sequence_viewer.py` for causal video/NIfTI inference and direct multipart CardiacUDC browsing. Select a temporal checkpoint and a sequence; the GUI uses its configured history window and offers single/repeated-frame controls. See [viewer instructions](SEQUENCE_VIEWER.md). For an isolated still image, the adapter repeats the image to the configured window length through the complete trained temporal model and marks it as repeated-frame inference without motion history. Real video context is retained, and decoding errors never trigger an automatic repetition fallback. The main GUI and video annotation editor also support real causal windows.
 
 The evaluator can export native masks and comparison images (source image, single-frame prediction, temporal prediction, supplied mask):
 

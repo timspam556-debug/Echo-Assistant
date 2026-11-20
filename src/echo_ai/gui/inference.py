@@ -66,10 +66,9 @@ class Segmenter:
         mask=(values>self.threshold).astype(np.uint8) if binary else values.astype(np.uint8)
         return dict(mask=mask,probabilities=values if binary else None)
 
-    def predict(self,image,return_probabilities=False):
+    def predict(self,image,return_probabilities=False,return_controls=False):
         if getattr(self,'temporal',False):
-            if self.sequence_length==1:return self.predict_sequence([image],return_probabilities)
-            raise ValueError(f'ConvLSTM требует окно из {self.sequence_length} кадров. Откройте видео/последовательность, а не отдельный снимок.')
+            return self.predict_repeated(image,return_probabilities,return_controls)
         x,geometry=self.prepare_frame(image)
         with torch.inference_mode():
             if getattr(self,'orienter',None) is not None:
@@ -77,11 +76,27 @@ class Segmenter:
                 logits,_=canonical_logits(self.model,x,self.orienter)
             else:logits=self.model(x)
             result=self.restore(logits,geometry)
-        return result if return_probabilities else result['mask']
+        return result if return_probabilities or return_controls else result['mask']
+
+    def _temporal_result(self,clip,geometry,return_controls):
+        with torch.inference_mode():
+            if return_controls:
+                outputs=self.model(clip,controls=True)
+                restored={name:self.restore(scores,geometry)['mask'] for name,scores in outputs.items()}
+                return dict(mask=restored['temporal'],probabilities=None,controls=restored)
+            return self.restore(self.model(clip),geometry)
+
+    def predict_repeated(self,image,return_probabilities=False,return_controls=False):
+        if not self.temporal:return self.predict(image,return_probabilities,return_controls)
+        x,geometry=self.prepare_frame(image)
+        clip=x[:,None].expand(-1,self.sequence_length,-1,-1,-1)
+        result=self._temporal_result(clip,geometry,return_controls)
+        result.update(input_mode='repeated_frame',repeated_frame_count=self.sequence_length,history_available=False)
+        return result if return_probabilities or return_controls else result['mask']
 
     def predict_sequence(self,frames,return_probabilities=False,return_controls=False):
         if not self.temporal:
-            return self.predict(frames[-1],return_probabilities)
+            return self.predict(frames[-1],return_probabilities,return_controls)
         if len(frames)!=self.sequence_length:raise ValueError(f'Нужно ровно {self.sequence_length} кадров')
         prepared=[];geometry=None
         for frame in frames:
@@ -89,10 +104,6 @@ class Segmenter:
             if geometry is not None and g!=geometry:raise ValueError('Кадры окна должны иметь одинаковый размер')
             geometry=g;prepared.append(x[0])
         clip=torch.stack(prepared,0)[None]
-        with torch.inference_mode():
-            if return_controls:
-                outputs=self.model(clip,controls=True)
-                restored={name:self.restore(scores,geometry)['mask'] for name,scores in outputs.items()}
-                result=dict(mask=restored['temporal'],probabilities=None,controls=restored)
-            else:result=self.restore(self.model(clip),geometry)
+        result=self._temporal_result(clip,geometry,return_controls)
+        result['input_mode']='sequence_window'
         return result if return_probabilities or return_controls else result['mask']

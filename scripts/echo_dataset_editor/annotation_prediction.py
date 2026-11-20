@@ -17,11 +17,14 @@ class PredictionWorker(QThread):
             model=Segmenter(self.checkpoint)
             if model.info['outputs']!=5:
                 raise ValueError('Выберите пяти-классовую модель: бинарные веса выделяют только ЛЖ.')
-            if model.temporal and model.sequence_length>1:
-                if not self.video_path or self.frame_index is None:raise ValueError('Для ConvLSTM нужны исходное видео и номер кадра')
+            if model.temporal and self.video_path:
+                if self.frame_index is None:raise ValueError('Для видео нужен номер кадра')
                 from echo_ai.gui.media import Media
                 media=Media(self.video_path)
-                try:mask=model.predict_sequence(media.context(self.frame_index,model.sequence_length,model.frame_stride))
+                try:
+                    if not 0<=self.frame_index<media.count:raise ValueError('Номер кадра вне источника')
+                    if media.is_sequence and media.count>1:mask=model.predict_sequence(media.context(self.frame_index,model.sequence_length,model.frame_stride))
+                    else:mask=model.predict(self.image)
                 finally:media.close()
             else:mask=model.predict(self.image)
             if mask.shape!=self.image.shape[:2] or not np.isin(mask,range(5)).all():

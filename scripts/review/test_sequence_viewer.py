@@ -82,14 +82,16 @@ class ViewerRegression(unittest.TestCase):
             path=Path(tmp)/'cardiacUDC_dataset.z01';path.write_bytes(b'dummy')
             with self.assertRaises(FileNotFoundError):ArchiveIndex(path)
 
-    def test_temporal_adapter_matches_raw_model_and_rejects_single_image(self):
+    def test_temporal_adapter_matches_raw_model_and_supports_single_image(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);checkpoint=root/'model.pt';self.checkpoint(checkpoint)
             index=ArchiveIndex(self.archive(root))
             try:
                 media=index.load(index.entries[0]);adapter=Segmenter(checkpoint)
                 frames=media.context(3,3)
-                with self.assertRaisesRegex(ValueError,'ConvLSTM'):adapter.predict(frames[-1])
+                still=adapter.predict(frames[-1],return_probabilities=True)
+                np.testing.assert_array_equal(still['mask'],adapter.predict_sequence([frames[-1]]*3))
+                self.assertEqual(still['input_mode'],'repeated_frame')
                 result=adapter.predict_sequence(frames,return_controls=True)
                 inputs=[adapter.prepare_frame(frame)[0][0] for frame in frames]
                 with torch.inference_mode():

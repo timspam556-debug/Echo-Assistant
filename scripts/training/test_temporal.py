@@ -125,7 +125,7 @@ class TemporalRegression(unittest.TestCase):
             with (root/'samples/0.npz').open('ab') as f:f.write(b'changed')
             with self.assertRaisesRegex(ValueError,'Changed dataset'):TemporalDataset(root,'training',5)
 
-    def test_temporal_checkpoint_roundtrip_and_gui_sequence_requirement(self):
+    def test_temporal_checkpoint_roundtrip_and_gui_still_repeat(self):
         from echo_ai.gui.inference import Segmenter
         model=TemporalUNet(base_channels=2,hidden_channels=3).eval()
         with torch.no_grad():model.projection.weight.fill_(.01)
@@ -137,9 +137,12 @@ class TemporalRegression(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'temporal.pt';torch.save(saved,p)
             adapter=Segmenter(p)
-            with self.assertRaisesRegex(ValueError,'ConvLSTM'):adapter.predict(np.zeros((32,32),np.uint8))
+            repeated=adapter.predict(np.zeros((32,32),np.uint8),return_probabilities=True)
+            self.assertEqual(repeated['input_mode'],'repeated_frame')
+            self.assertFalse(repeated['history_available'])
             mask=adapter.predict_sequence([np.zeros((32,32),np.uint8)]*5)
             self.assertEqual(mask.shape,(32,32))
+            np.testing.assert_array_equal(mask,repeated['mask'])
             self.assertEqual(adapter.frame_stride,1)
             saved['config']['frame_stride']=2;torch.save(saved,p)
             self.assertEqual(Segmenter(p).frame_stride,2)
