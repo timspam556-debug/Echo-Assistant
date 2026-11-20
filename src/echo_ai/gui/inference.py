@@ -20,19 +20,25 @@ class Segmenter:
         self.signature=(stat.st_size,stat.st_mtime_ns)
         saved=torch.load(io.BytesIO(raw),map_location='cpu',weights_only=True)
         state=saved['model_state_dict'];cfg=saved.get('config',{})
-        self.temporal=cfg.get('architecture')=='unet_convlstm_v1'
+        architecture=cfg.get('architecture')
+        self.temporal=architecture in ('unet_convlstm_v1','unet3d_causal_v1')
+        self.model_name='3D U-Net' if architecture=='unet3d_causal_v1' else 'ConvLSTM' if self.temporal else 'U-Net'
         channels=int(state['out.weight'].shape[0])
         if channels not in (1,5):raise ValueError('Нужны веса U-Net проекта с 1 или 5 выходами')
         self.size=int(cfg.get('image_size',256))
         if not 16<=self.size<=1024:raise ValueError('Недопустимый image_size')
         self.sequence_length=int(cfg.get('sequence_length',5)) if self.temporal else 1
-        if not 1<=self.sequence_length<=128:raise ValueError('Недопустимая длина окна ConvLSTM')
+        if not 1<=self.sequence_length<=128:raise ValueError('Недопустимая длина окна временной модели')
         self.frame_stride=int(cfg.get('frame_stride',1)) if self.temporal else 1
         causal_indices(0,self.sequence_length,self.frame_stride)
         self.orienter=None;normalization=cfg.get('orientation_normalization')
         if self.temporal:
-            from echo_ai.temporal import build_temporal
-            self.model=build_temporal(saved,finetune=False)
+            if architecture=='unet3d_causal_v1':
+                from echo_ai.unet3d import build_unet3d
+                self.model=build_unet3d(saved)
+            else:
+                from echo_ai.temporal import build_temporal
+                self.model=build_temporal(saved,finetune=False)
             normalization='image180_v1' if self.model.orienter is not None else None
         else:
             self.model=UNet(out_channels=channels,base_channels=int(state['inc.layers.0.weight'].shape[0]))
@@ -47,7 +53,7 @@ class Segmenter:
         if not np.isfinite(self.threshold) or not .01<=self.threshold<=.99:raise ValueError('Некорректный порог')
         self.info=dict(checkpoint=self.path,outputs=channels,image_size=self.size,threshold=self.threshold,
                        orientation=normalization or 'none',diagnostic_only=bool(saved.get('diagnostic_only',False)),
-                       temporal=self.temporal,sequence_length=self.sequence_length,frame_stride=self.frame_stride,epoch=saved.get('epoch'))
+                       architecture=architecture,model_name=self.model_name,temporal=self.temporal,sequence_length=self.sequence_length,frame_stride=self.frame_stride,epoch=saved.get('epoch'))
 
     def prepare_frame(self,image):
         a=gray(image);a=(a-a.min())/max(float(a.max()-a.min()),1e-8)

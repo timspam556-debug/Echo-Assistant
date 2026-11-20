@@ -149,3 +149,8 @@ python scripts/data/prepare_hard_temporal.py --data "C:\Users\username\Echo Ai\d
 `python scripts/data/test_hard_temporal.py` checks deterministic balanced selection, duplicate rejection, absent-class scoring, validation preservation and that neither a validation sample nor an optimizer is used during mining. The builder verifies selected cached tensors, resized targets and annotation weights against the source after materialization, and validates both final splits before returning success.
 
 Prepared result: 160 training / 100 validation targets, using the joint model from epoch 4. The context cache contains 1310 frames versus 3241 in the source. Of the selected hard examples, 33 meet the per-frame history-help threshold, 6 the harm threshold, and 81 are within ±0.005; ordinary examples: 5 help and 35 similar. These are training-only diagnostics, not validation improvements.
+
+
+## Альтернативный исследовательский метод
+
+Причинная 3D U-Net по временной оси реализована отдельно: [архитектура, контроли и запуск](UNET3D.md). Она использует те же окна и проверочные кадры, но заменяет LSTM полнообъёмными свёртками энкодера/декодера. Код и формат checkpoints ConvLSTM сохранены.

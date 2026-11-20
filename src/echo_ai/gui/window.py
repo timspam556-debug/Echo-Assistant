@@ -377,9 +377,9 @@ class Window(QMainWindow):
 
     def scan_models(self):
         paths=[]
-        for folder in ('models','outputs/training/binary','outputs/training/multiclass','outputs/training/experiments','outputs/training/temporal'):
+        for folder in ('models','outputs/training/binary','outputs/training/multiclass','outputs/training/experiments','outputs/training/temporal','outputs/training/unet3d'):
             paths.extend(p for p in (self.root/folder).rglob('*.pt') if p.name in ('best.pt','last.pt') or folder=='models')
-        for p in sorted(set(paths),key=lambda p:('temporal' not in p.parts,-p.stat().st_mtime)):
+        for p in sorted(set(paths),key=lambda p:('unet3d' not in p.parts,'temporal' not in p.parts,-p.stat().st_mtime)):
             self.models.addItem(model_title(p),str(p))
             self.models.setItemData(self.models.count()-1,str(p),Qt.ItemDataRole.ToolTipRole)
 
@@ -780,8 +780,9 @@ class Window(QMainWindow):
         if info:
             result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
             if info.get('temporal'):
-                if info.get('input_mode')=='repeated_frame':result.append(f"ConvLSTM: повтор снимка ×{info['sequence_length']}; без истории движения")
-                else:result.append(f"ConvLSTM: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
+                name=info.get('model_name','ConvLSTM')
+                if info.get('input_mode')=='repeated_frame':result.append(f"{name}: повтор снимка ×{info['sequence_length']}; без истории движения")
+                else:result.append(f"{name}: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
         if reference is not None:

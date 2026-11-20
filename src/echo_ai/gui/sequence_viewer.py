@@ -25,7 +25,7 @@ class SequenceViewer(QMainWindow):
         self.root=Path(root);self.media=None;self.archive=None;self.segmenter=None;self.job=None
         self.demo_active=False;self._demo_restore=None;self.prediction_ok=False
         self.busy=False;self.index=0;self.image=None;self.reference=None;self.result=None;self.load_ok=False
-        self.setWindowTitle('Echo AI · Последовательности / ConvLSTM / CardiacUDC')
+        self.setWindowTitle('Echo AI · Последовательности и временные модели')
         self.resize(1280,820);self.setMinimumSize(720,520)
         self.timer=QTimer(self);self.timer.timeout.connect(self.tick)
         self.build();self.scan_models();style_window(self)
@@ -194,12 +194,12 @@ class SequenceViewer(QMainWindow):
         if self.busy:return
         previous=self.models.currentData()
         paths=[]
-        for folder in ['outputs/training/temporal','outputs/training/experiments','outputs/training/multiclass','outputs/training/binary','models']:
+        for folder in ['outputs/training/unet3d','outputs/training/temporal','outputs/training/experiments','outputs/training/multiclass','outputs/training/binary','models']:
             root=self.root/folder
             for p in root.rglob('*.pt'):
                 if p.name not in ('best.pt','last.pt') and folder!='models':continue
                 paths.append(p)
-        paths=sorted(set(paths),key=lambda p:('temporal' not in p.parts,-p.stat().st_mtime))
+        paths=sorted(set(paths),key=lambda p:('unet3d' not in p.parts,'temporal' not in p.parts,-p.stat().st_mtime))
         self.models.blockSignals(True);self.models.clear()
         for p in paths:
             self.models.addItem(model_title(p),str(p))
@@ -341,8 +341,11 @@ class SequenceViewer(QMainWindow):
         self.segmenter=segmenter;self.result=result;self.prediction_ok=True
         self.position.setText(f'Кадр {index}/{self.media.count-1} · размер {self.image.shape[1]}×{self.image.shape[0]}')
         info=segmenter.info
-        kind=f'ConvLSTM, окно {segmenter.sequence_length}, шаг {segmenter.frame_stride}' if segmenter.temporal else 'U-Net, один кадр'
-        if result.get('input_mode')=='repeated_frame':kind=f'ConvLSTM · повтор снимка ×{segmenter.sequence_length}'
+        name=segmenter.info.get('model_name','ConvLSTM' if segmenter.temporal else 'U-Net')
+        self.mode.blockSignals(True);self.mode.setItemText(0,name)
+        self.mode.setItemText(1,'Один кадр (T=1)' if name=='3D U-Net' else 'Один кадр без LSTM');self.mode.blockSignals(False)
+        kind=f'{name}, окно {segmenter.sequence_length}, шаг {segmenter.frame_stride}' if segmenter.temporal else 'U-Net, один кадр'
+        if result.get('input_mode')=='repeated_frame':kind=f'{name} · повтор снимка ×{segmenter.sequence_length}'
         indices=result.get('context_indices',[index])
         self.model_info.setText(f'{kind} · эпоха {info.get("epoch")}\nКадры: {", ".join(map(str,indices))}')
         if result.get('input_mode')=='repeated_frame':self.model_info.setText(self.model_info.text()+'\nРеальной истории движения нет.')
@@ -380,9 +383,9 @@ class SequenceViewer(QMainWindow):
                 mask=controls[name];title=self.mode.currentText()
             else:
                 mask=self.result['mask']
-                title='ConvLSTM' if self.segmenter is not None and self.segmenter.temporal else 'U-Net · один кадр'
+                title=self.segmenter.info.get('model_name','ConvLSTM') if self.segmenter is not None and self.segmenter.temporal else 'U-Net · один кадр'
         if self.result and self.result.get('input_mode')=='repeated_frame' and self.mode.currentIndex()!=1:
-            title=f'ConvLSTM · повтор снимка ×{self.segmenter.sequence_length}'
+            title=f"{self.segmenter.info.get('model_name','ConvLSTM')} · повтор снимка ×{self.segmenter.sequence_length}"
         context=dict(source=str(self.media.path),archive_entry=getattr(self.media,'entry',None),frame_index=self.index,
                      timestamp_seconds=self.index/self.media.fps if self.media.fps else None,
                      model=self.segmenter.info if self.segmenter else None,comparison_mode=title,

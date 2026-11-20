@@ -76,7 +76,7 @@ def style_window(window):
 
 def model_title(path):
     name=path.parent.name
-    kind=next((label for part,label in [('temporal','ConvLSTM'),('multiclass','4 камеры'),('binary','ЛЖ'),('experiments','Эксперимент')] if part in path.parts),'Модель')
+    kind=next((label for part,label in [('unet3d','3D U-Net'),('temporal','ConvLSTM'),('multiclass','4 камеры'),('binary','ЛЖ'),('experiments','Эксперимент')] if part in path.parts),'Модель')
     if len(name)>=15 and name[:8].isdigit() and name[9:15].isdigit():
         name=f'{name[6:8]}.{name[4:6]} {name[9:11]}:{name[11:13]}'
     return f'{kind} · {name} · {path.name}'
