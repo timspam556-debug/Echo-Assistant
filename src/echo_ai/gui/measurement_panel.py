@@ -23,7 +23,7 @@ class MeasurementPanel(QWidget):
         self.largest=QCheckBox('Крупнейшая область по классам');self.largest.setToolTip('Оставить крупнейшую связную область отдельно для каждого класса.');self.largest.setChecked(True);form.addRow(self.largest)
         self.radius=QSpinBox();self.radius.setRange(0,5);self.radius.setValue(1);form.addRow('Сглаживание, px',self.radius)
         self.minimum=QSpinBox();self.minimum.setRange(0,100000);form.addRow('Минимум области, px²',self.minimum)
-        self.holes=QCheckBox('Заполнить отверстия');form.addRow(self.holes)
+        self.holes=QCheckBox('Заполнить отверстия');self.holes.setChecked(True);self.holes.setToolTip('Заполняет замкнутые пустоты между сохранившимися классами после удаления островков. Открытые наружу промежутки сохраняются.');form.addRow(self.holes)
         self.preview=QComboBox();self.preview.addItems(['Обработанная маска','Исходная маска']);form.addRow('Показывать',self.preview)
         reset=QPushButton('Сбросить настройки маски');reset.clicked.connect(self.reset_normalization);form.addRow(reset)
         layout.addWidget(self.normalization_box)
@@ -98,7 +98,7 @@ class MeasurementPanel(QWidget):
 
     def reset_normalization(self):
         for control in (self.automatic,self.largest,self.radius,self.minimum,self.holes,self.preview):control.blockSignals(True)
-        self.automatic.setChecked(True);self.largest.setChecked(True);self.radius.setValue(1);self.minimum.setValue(0);self.holes.setChecked(False);self.preview.setCurrentIndex(0)
+        self.automatic.setChecked(True);self.largest.setChecked(True);self.radius.setValue(1);self.minimum.setValue(0);self.holes.setChecked(True);self.preview.setCurrentIndex(0)
         for control in (self.automatic,self.largest,self.radius,self.minimum,self.holes,self.preview):control.blockSignals(False)
         self.settings_changed()
 

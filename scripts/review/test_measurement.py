@@ -63,6 +63,51 @@ class MeasurementRegression(unittest.TestCase):
         self.assertTrue((output[4:16,44:48]==0).all())
         self.assertFalse((output==2).any())
 
+    def test_joint_multiclass_hole_filled_without_changing_classes(self):
+        mask=np.zeros((40,50),np.uint8)
+        mask[5:30,5:15]=1;mask[5:30,25:35]=2
+        mask[5:12,15:25]=3;mask[24:30,15:25]=4
+        original=mask.copy()
+        output=normalize_mask(mask,Normalization(True,True,0,0,True))
+        self.assertTrue((output[12:24,15:25]>0).all())
+        np.testing.assert_array_equal(output[mask>0],mask[mask>0])
+        self.assertEqual(output[0,20],0)
+        np.testing.assert_array_equal(mask,original)
+        from echo_ai.gui.postprocess import clean_mask
+        np.testing.assert_array_equal(clean_mask(mask,0,0,True),output)
+        unchanged=clean_mask(mask,0,0,True,fill_holes=False)
+        self.assertTrue((unchanged[12:24,15:25]==0).all())
+
+    def test_demonstration_normalizes_every_frame_with_measurements_off(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            window=SequenceViewer(Path(tmp));mask=self.mask();mask[12:15,10:13]=0
+            reference=mask.copy();window.reference=reference
+            window.image=np.zeros((*mask.shape,3),np.uint8)
+            window.result=dict(mask=mask)
+            shown={}
+            def capture(label,mask=None):
+                if label is window.panels[1]:shown['mask']=None if mask is None else mask.copy()
+            try:
+                with patch.object(window,'paint_panel',side_effect=capture):
+                    self.assertFalse(window.measurement_panel.measure_mode.isChecked())
+                    window.set_demo(True)
+                    self.assertTrue(window.demo_normalize.isChecked())
+                    self.assertEqual(shown['mask'][49,6],0)
+                    self.assertTrue((shown['mask'][12:15,10:13]==1).all())
+                    np.testing.assert_array_equal(window.result['mask'],mask)
+                    np.testing.assert_array_equal(window.reference,reference)
+                    window.demo_normalize.setChecked(False)
+                    np.testing.assert_array_equal(shown['mask'],mask)
+                    window.demo_normalize.setChecked(True)
+                    second=np.zeros_like(mask);second[5:25,5:25]=4;second[10:15,10:15]=0
+                    window.result=dict(mask=second);window.render()
+                    self.assertTrue((shown['mask'][10:15,10:15]==4).all())
+                    window.set_demo(False)
+                    np.testing.assert_array_equal(shown['mask'],second)
+                    self.assertFalse(window.measurement_panel.measure_mode.isChecked())
+            finally:window.demo_active=False;window.close()
+
     def test_geometry_units_holes_absence_and_anisotropic_spacing(self):
         mask=np.zeros((8,10),np.uint8);mask[2:5,3:7]=1
         px=measure_mask(mask)[0];mm=measure_mask(mask,(.5,2))[0]

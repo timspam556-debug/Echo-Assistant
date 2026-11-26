@@ -8,7 +8,7 @@ import numpy as np
 from scipy.ndimage import binary_fill_holes, distance_transform_edt
 
 LABELS={1:'ЛЖ',2:'ЛП',3:'ПП',4:'ПЖ'}
-VERSION='mask_measurement_v2'
+VERSION='mask_measurement_v3'
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class Normalization:
 
     def __post_init__(self):
         if not isinstance(self.radius,Integral) or not isinstance(self.min_area,Integral):raise ValueError('Normalization radius/area must be integers')
-        if not 0<=self.radius<=5 or not 0<=self.min_area<=100000:raise ValueError('Invalid normalization settings')
+        if not 0<=self.radius<=10 or not 0<=self.min_area<=100000:raise ValueError('Invalid normalization settings')
 
 
 def checked_mask(mask):
@@ -57,20 +57,14 @@ def normalize_mask(mask,options=Normalization()):
     # Class competition/smoothing can split regions: enforce the selected policy last.
     if options.largest or options.min_area:
         for k in range(1,5):result[(result==k)&~components(result==k,options.min_area,options.largest)]=0
-    if options.fill_holes:
-        # Fill only after all classes have been filtered. Removed labels are background now.
-        # Resolve competing holes simultaneously, without overwriting surviving classes.
-        background=result==0
-        distances=np.full((4,*result.shape),np.inf,np.float64)
-        for k in range(1,5):
-            region=result==k
-            if not region.any():continue
-            holes=binary_fill_holes(region)&background
-            if holes.any():
-                distance=distance_transform_edt(~region)
-                distances[k-1,holes]=distance[holes]
-        fill=np.isfinite(distances.min(0))
-        result[fill]=(distances.argmin(0)[fill]+1).astype(np.uint8)
+    if options.fill_holes and result.any():
+        # All surviving classes form the enclosure, including multi-class boundaries.
+        # Work on the final mask so removed islands no longer block filling.
+        foreground=result>0
+        holes=binary_fill_holes(foreground)&~foreground
+        if holes.any():
+            nearest=distance_transform_edt(~foreground,return_distances=False,return_indices=True)
+            result[holes]=result[tuple(nearest[:,holes])]
     return result
 
 

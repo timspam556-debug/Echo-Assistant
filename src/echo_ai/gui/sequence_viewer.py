@@ -11,6 +11,7 @@ from .media import display_rgb
 from .canvas import COLORS
 from .workbench_ui import ToolPanel,add_tool_dock,adapt_dock,compact_form,style_window,model_title
 from .measurement_panel import MeasurementPanel
+from .measurement import Normalization, normalize_mask
 from .ui_paths import data_start,data_root,remember_source,choose_data_root
 
 
@@ -47,6 +48,9 @@ class SequenceViewer(QMainWindow):
         self.tools_button.setCheckable(True);self.tools_button.setChecked(True);layout.addWidget(self.normal_header)
         self.demo_header=QWidget();demo=QHBoxLayout(self.demo_header);demo.setContentsMargins(0,0,0,0)
         self.demo_title=QLabel('ECHO AI  /  Демонстрация');demo.addWidget(self.demo_title,1)
+        self.demo_normalize=QCheckBox('Нормализация');self.demo_normalize.setChecked(True)
+        self.demo_normalize.setToolTip('Крупнейшая область каждого класса, сглаживание и заполнение замкнутых пустот. Радиус и минимум площади — из панели нормализации.')
+        self.demo_normalize.toggled.connect(self.render);demo.addWidget(self.demo_normalize)
         self.demo_open_button=self.button('Открыть…',self.open_source,demo)
         self.button('Выйти · Esc',self.exit_demo,demo)
         layout.addWidget(self.demo_header);self.demo_header.hide()
@@ -166,6 +170,7 @@ class SequenceViewer(QMainWindow):
             self.auto.blockSignals(True);self.auto.setChecked(bool(self.models.currentData()));self.auto.blockSignals(False)
             self.demo_mode_changed.emit(True)
             host.showFullScreen()
+            self.render()
             if self.media is not None:self.play()
         else:
             self.demo_active=False
@@ -394,7 +399,14 @@ class SequenceViewer(QMainWindow):
                      history_available=self.result.get('history_available') if self.result else None,
                      repeated_frame_count=self.result.get('repeated_frame_count') if self.result else None) if self.media else {}
         processed=self.measurement_panel.set_input(mask,context=context)
-        if self.measurement_panel.measure_mode.isChecked() and mask is not None:
+        if self.demo_active and mask is not None:
+            # Independent of hidden measurement switches; raw predictions stay intact.
+            if self.demo_normalize.isChecked():
+                settings=self.measurement_panel.options()
+                mask=normalize_mask(mask,Normalization(True,True,settings.radius,settings.min_area,True))
+                title+=' · нормализовано'
+            else:title+=' · исходная маска'
+        elif self.measurement_panel.measure_mode.isChecked() and mask is not None:
             mask=processed
             title+=' · '+('нормализовано' if self.measurement_panel.options().enabled and self.measurement_panel.preview.currentIndex()==0 else 'исходная маска')
         if not self.mask_visible.isChecked():mask=None
