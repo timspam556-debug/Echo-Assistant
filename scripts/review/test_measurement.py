@@ -40,6 +40,29 @@ class MeasurementRegression(unittest.TestCase):
         self.assertFalse(normalize_mask(tiny,Normalization(True,True,0,2)).any())
         with self.assertRaises(ValueError):normalize_mask(np.array([[5]],np.uint8))
 
+    def test_holes_left_by_removed_other_class_are_filled(self):
+        for outer,inner in [(1,2),(4,1)]:
+            mask=np.zeros((40,60),np.uint8)
+            mask[4:28,4:28]=outer
+            mask[10:18,10:18]=inner
+            mask[4:24,36:56]=inner
+            original=mask.copy()
+            output=normalize_mask(mask,Normalization(True,True,0,0,True))
+            self.assertTrue((output[4:28,4:28]==outer).all())
+            self.assertTrue((output[4:24,36:56]==inner).all())
+            np.testing.assert_array_equal(mask,original)
+            disabled=normalize_mask(mask,Normalization(True,True,0,0,False))
+            self.assertTrue((disabled[10:18,10:18]==0).all())
+
+    def test_holes_after_minimum_filter_and_open_background(self):
+        mask=np.zeros((40,60),np.uint8)
+        mask[4:28,4:28]=1;mask[10:13,10:13]=2
+        mask[4:28,36:56]=3;mask[4:16,44:48]=0
+        output=normalize_mask(mask,Normalization(True,False,0,10,True))
+        self.assertTrue((output[10:13,10:13]==1).all())
+        self.assertTrue((output[4:16,44:48]==0).all())
+        self.assertFalse((output==2).any())
+
     def test_geometry_units_holes_absence_and_anisotropic_spacing(self):
         mask=np.zeros((8,10),np.uint8);mask[2:5,3:7]=1
         px=measure_mask(mask)[0];mm=measure_mask(mask,(.5,2))[0]

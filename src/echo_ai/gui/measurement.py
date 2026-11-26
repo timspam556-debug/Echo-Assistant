@@ -5,10 +5,10 @@ import csv,hashlib,json
 from pathlib import Path
 import cv2
 import numpy as np
-from scipy.ndimage import binary_fill_holes
+from scipy.ndimage import binary_fill_holes, distance_transform_edt
 
 LABELS={1:'ЛЖ',2:'ЛП',3:'ПП',4:'ПЖ'}
-VERSION='mask_measurement_v1'
+VERSION='mask_measurement_v2'
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,6 @@ def normalize_mask(mask,options=Normalization()):
     scores=np.zeros((5,*original.shape),np.float32)
     for k in range(1,5):
         region=components(original==k,options.min_area,options.largest)
-        if options.fill_holes:region=binary_fill_holes(region)&((original==0)|(original==k))
         score=region.astype(np.float32)
         if options.radius:
             score=cv2.GaussianBlur(score,(2*options.radius+1,2*options.radius+1),0)
@@ -58,6 +57,20 @@ def normalize_mask(mask,options=Normalization()):
     # Class competition/smoothing can split regions: enforce the selected policy last.
     if options.largest or options.min_area:
         for k in range(1,5):result[(result==k)&~components(result==k,options.min_area,options.largest)]=0
+    if options.fill_holes:
+        # Fill only after all classes have been filtered. Removed labels are background now.
+        # Resolve competing holes simultaneously, without overwriting surviving classes.
+        background=result==0
+        distances=np.full((4,*result.shape),np.inf,np.float64)
+        for k in range(1,5):
+            region=result==k
+            if not region.any():continue
+            holes=binary_fill_holes(region)&background
+            if holes.any():
+                distance=distance_transform_edt(~region)
+                distances[k-1,holes]=distance[holes]
+        fill=np.isfinite(distances.min(0))
+        result[fill]=(distances.argmin(0)[fill]+1).astype(np.uint8)
     return result
 
 
