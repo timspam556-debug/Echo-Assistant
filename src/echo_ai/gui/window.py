@@ -10,7 +10,8 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
     QHBoxLayout, QPushButton, QFileDialog, QLabel, QComboBox, QSlider, QSpinBox,
     QDoubleSpinBox, QFormLayout, QGroupBox, QMessageBox, QInputDialog,
-    QPlainTextEdit, QCheckBox, QStackedWidget, QTabBar, QLayout)
+    QPlainTextEdit, QCheckBox, QStackedWidget, QTabBar, QLayout,
+    QDialog, QDialogButtonBox, QListWidget, QListWidgetItem)
 from .media import Media, distance
 from .canvas import Canvas
 from .echonet import load_tracings
@@ -36,7 +37,11 @@ class PredictionJob(QThread):
                 self.segmenter = Segmenter(self.path)
             if self.segmenter.temporal:
                 if self.media is not None and self.media.is_sequence and self.media.count>1:
-                    frames=self.media.context(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
+                    reader = Media(self.media.path, getattr(self.media, "axis", 2))
+                    try:
+                        frames=reader.context(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
+                    finally:
+                        reader.close()
                     result=self.segmenter.predict_sequence(frames,return_probabilities=True)
                     from echo_ai.temporal_context import causal_indices
                     indices=causal_indices(self.index,self.segmenter.sequence_length,self.segmenter.frame_stride)
@@ -65,8 +70,11 @@ class Window(QMainWindow):
         super().__init__()
         self.root = Path(root)
         self.media = self.segmenter = self.job = None
+        self.batch_dialog = None
         self.index, self.states = 0, {}
         self.probabilities = {}
+        self.probability_revisions = {}
+        self.uncertainty_maps = {}
         self.dirty, self.busy = False, False
         self.spacing = None
         self.calibration = "unknown"
@@ -88,6 +96,7 @@ class Window(QMainWindow):
         self.shortcuts = []
         for key, callback in (("Left", lambda: self.move(-1)), ("Right", lambda: self.move(1)),
                               ("Space", self.play), ("Ctrl+Z", self.canvas.undo),
+                              ("Ctrl+Y", self.canvas.redo), ("Ctrl+Shift+Z", self.canvas.redo),
                               ("Ctrl+S", self.export), ("F11", self.open_demo)):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(callback)
@@ -136,7 +145,7 @@ class Window(QMainWindow):
         self.tools.currentTextChanged.connect(self.set_tool)
         form.addRow("Инструмент", self.tools)
         self.classes = QComboBox()
-        self.classes.addItems(["1 · ЛЖ · зелёный", "2 · ЛП · жёлтый", "3 · ПП · синий", "4 · ПЖ · розовый"])
+        self.classes.addItems(["1 · Класс 1 · зелёный", "2 · Класс 2 · жёлтый", "3 · Класс 3 · синий", "4 · Класс 4 · розовый"])
         self.classes.currentIndexChanged.connect(lambda n: setattr(self.canvas, "label", n+1))
         form.addRow("Класс", self.classes)
         self.brush = QSpinBox()
@@ -202,6 +211,7 @@ class Window(QMainWindow):
         form.addRow("Проекция (вручную)", self.view)
         controls = QHBoxLayout()
         self.button("Отменить правку", self.canvas.undo, controls)
+        self.button("Повторить", self.canvas.redo, controls)
         self.button("Вписать", self.canvas.fit, controls)
         form.addRow(controls)
         clear = QPushButton("Очистить разметку кадра")
@@ -213,7 +223,7 @@ class Window(QMainWindow):
         reference_form = QFormLayout(reference_box)
         compact_form(reference_form)
         self.overlay = QComboBox()
-        self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок", "Вероятность ЛЖ"])
+        self.overlay.addItems(["Рабочая маска", "Эталон EchoNet", "Сравнение", "Без масок", "Вероятность класса 1", "Неуверенность модели"])
         self.overlay.currentTextChanged.connect(self.set_overlay)
         reference_form.addRow("Отображение", self.overlay)
         self.heat_scale = QLabel("0                 0,5                 1")
@@ -236,7 +246,7 @@ class Window(QMainWindow):
         load_reference.clicked.connect(self.attach_reference)
         reference_form.addRow(load_reference)
         self.reference_class = QComboBox()
-        self.reference_class.addItem("Авто: только бинарная модель", None)
+        self.reference_class.addItem("Авто: бинарная модель с меткой ЛЖ", None)
         for k in range(1, 5):
             self.reference_class.addItem(f"Сравнивать класс {k} с ЛЖ", k)
         self.reference_class.currentIndexChanged.connect(lambda _: self.refresh())
@@ -284,6 +294,10 @@ class Window(QMainWindow):
         measure_page.addWidget(hint);measure_page.addStretch()
         self.button('Открыть сохранённую работу…',self.load_session,file_page)
         self.button('Сохранить работу…',self.export,file_page)
+        self.button('Обработать диапазон видео…',self.open_batch,file_page)
+        self.button('Отчёт по выбранным кадрам…',self.export_report,file_page)
+        self.button('Экспорт видео с масками…',self.export_overlay_video,file_page)
+        self.button('Контроль масок и динамика…',self.open_quality_review,measure_page)
         self.data_folder=QLabel(str(data_root()));self.data_folder.setWordWrap(True)
         file_page.addWidget(QLabel('Папка данных'));file_page.addWidget(self.data_folder)
         self.button('Изменить папку данных…',self.choose_data_folder,file_page)
@@ -453,6 +467,8 @@ class Window(QMainWindow):
         self.reference_class.blockSignals(False)
         self.states, self.events, self.index = {}, [], 0
         self.probabilities = {}
+        self.probability_revisions = {}
+        self.uncertainty_maps = {}
         self.spacing = candidate.spacing
         self.calibration = "imported" if self.spacing else "unknown"
         if self.spacing:
@@ -490,61 +506,141 @@ class Window(QMainWindow):
             self.seek(min(self.references))
         return True
 
-    def load_session(self):
+    def open_batch(self):
+        if self.busy or self.sequence_window.busy:
+            return
+        self.pause()
+        self.sequence_window.pause()
+        from .batch_segmentation_dialog import BatchSegmentationDialog
+        dialog = self.batch_dialog = BatchSegmentationDialog(self)
+        dialog.set_defaults(source=str(self.media.path) if self.media else None,
+                            model=self.models.currentData(),
+                            axis=getattr(self.media, 'axis', 2),
+                            start=self.start.value(), end=self.end.value() if self.media else None,
+                            spacing=self.spacing)
+        dialog.openResult.connect(self.load_session)
+        dialog.exec()
+        self.batch_dialog = None
+        dialog.deleteLater()
+
+    def export_overlay_video(self):
+        if self.media is None or self.busy or self.sequence_window.busy:
+            return
+        self.pause()
+        if self.start.value() == self.end.value():
+            self.error('Выберите диапазон из нескольких кадров')
+            return
+        if QMessageBox.question(self,'Визуализация видео',
+            'Будет экспортирован выбранный диапазон с рабочими масками. Необработанные кадры останутся без наложения. '
+            'Видео без звука; скорость соответствует настройке воспроизведения. Исходные персональные надписи не удаляются. Продолжить?') != QMessageBox.StandardButton.Yes:
+            return
+        name,kind=QFileDialog.getSaveFileName(self,'Экспорт видео',str(data_root()/'echo_overlay.mp4'),'MP4 (*.mp4);;AVI (*.avi)')
+        if not name:return
+        path=Path(name)
+        if not path.suffix:path=path.with_suffix('.avi' if kind.startswith('AVI') else '.mp4')
+        from .video_export_dialog import VideoExportDialog
+        args=dict(path=path,source=self.media.path,states=self.states,start=self.start.value(),
+                  end=self.end.value(),axis=getattr(self.media,'axis',2),fps=self.fps.value(),alpha=self.canvas.alpha,
+                  expected_signature=self.media.source_signature)
+        dialog=VideoExportDialog(args,self);dialog.job.start();dialog.exec();dialog.deleteLater()
+
+    def open_quality_review(self):
+        if self.media is None or self.busy or self.sequence_window.busy:
+            return
+        self.pause()
+        indices = [i for i in sorted(self.states) if self.start.value() <= i <= self.end.value()]
+        if not indices:
+            self.error('В выбранном диапазоне нет сохранённых рабочих масок. Сначала выполните сегментацию.')
+            return
+        from .quality_dialog import QualityDialog
+        dialog = QualityDialog(self.states, indices, self.spacing, self, source=str(self.media.path))
+        dialog.start()
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.selected_frame is not None:
+            self.seek(dialog.selected_frame)
+        dialog.deleteLater()
+
+    def export_report(self):
+        if self.media is None or self.busy or self.sequence_window.busy:
+            return
+        self.pause()
+        candidates = set(self.states) | {self.index}
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Кадры для отчёта')
+        layout = QVBoxLayout(dialog)
+        note = QLabel('Выберите кадры. В отчёт попадут текущие рабочие маски и измерения.\n'
+                      'Дополнительная нормализация не применяется. Изображения не обезличиваются.')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        frames = QListWidget()
+        for index in sorted(candidates):
+            item = QListWidgetItem(f'Кадр {index}')
+            item.setData(Qt.ItemDataRole.UserRole, index)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if index == self.index else Qt.CheckState.Unchecked)
+            frames.addItem(item)
+        layout.addWidget(frames)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        selected_indices = [frames.item(i).data(Qt.ItemDataRole.UserRole)
+                            for i in range(frames.count()) if frames.item(i).checkState() == Qt.CheckState.Checked]
+        if not selected_indices:
+            self.error('Выберите хотя бы один кадр')
+            return
+        name, kind = QFileDialog.getSaveFileName(self, 'Сохранить отчёт', str(data_root()/'echo_report.pdf'),
+                                                'PDF (*.pdf);;HTML (*.html);;JSON (*.json)')
+        if not name:
+            return
+        path = Path(name)
+        if not path.suffix:
+            path = path.with_suffix('.'+kind.split()[0].lower())
+        try:
+            from .result_report import build_report, export_report
+            selected = {i: self.canvas.state if i == self.index else self.states[i] for i in selected_indices}
+            export_report(path, build_report(self.media, selected, self.spacing))
+            self.statusBar().showMessage(f'Отчёт сохранён: {path}')
+        except Exception as exc:
+            self.error(exc)
+
+    def load_session(self, path_override=None):
         if self.busy:
             return
         self.pause()
-        name, _ = QFileDialog.getOpenFileName(self, "Открыть session.json", str(data_start()), "Работа Echo AI (*.json)")
+        if isinstance(path_override, str):
+            name = path_override
+        else:
+            name, _ = QFileDialog.getOpenFileName(self, "Открыть session.json", str(data_start()), "Работа Echo AI (*.json)")
         if not name:
             return
         try:
             path = Path(name)
-            report = json.loads(path.read_text(encoding="utf-8"))
-            if report.get("schema_version") != 1:
-                raise ValueError("Неизвестная версия работы")
-            source = Path(report["source"])
-            if not source.is_file():
-                raise ValueError(f"Исходный файл не найден: {source}. Можно отдельно открыть сохранённые NPZ.")
-            stat = source.stat()
-            if report.get("source_signature") != [stat.st_size, stat.st_mtime_ns]:
-                raise ValueError("Исходный файл изменён. Автоматическое восстановление отменено; сохранённые NPZ можно открыть отдельно.")
-            states = {}
-            restored_references = {}
-            for row in report["frames"]:
-                sample = (path.parent/row["file"]).resolve()
-                if not sample.is_relative_to(path.parent.resolve()):
-                    raise ValueError("Путь кадра за пределами папки работы")
-                with np.load(sample, allow_pickle=False) as data:
-                    mask = data["mask"].copy()
-                    if mask.ndim != 2 or not np.isin(mask, range(5)).all():
-                        raise ValueError("Некорректная маска в работе")
-                    metadata = json.loads(str(data["metadata_json"].item()))
-                    state = {key: metadata[key] for key in ("lines", "markers", "phase", "view", "model", "edited")}
-                    state["threshold"] = metadata.get("threshold", .5)
-                    state["largest_component"] = metadata.get("largest_component", False)
-                    state["component_stats"] = metadata.get("component_stats", {})
-                    state["mask"] = mask.astype(np.uint8)
-                    index = int(row["frame_index"])
-                    states[index] = state
-                    if "reference_mask" in data:
-                        ref = data["reference_mask"].copy()
-                        if ref.shape != mask.shape or not np.isin(ref, [0, 1]).all():
-                            raise ValueError("Некорректная эталонная маска")
-                        ref = ref.astype(np.uint8)
-                        ref.setflags(write=False)
-                        restored_references[index] = ref
-            spacing = report.get("spacing_mm")
-            if spacing is not None and (len(spacing) != 2 or not all(np.isfinite(v) and v > 0 for v in spacing)):
-                raise ValueError("Некорректная калибровка")
+            from .session import load_session
+            try:
+                bundle = load_session(path, lazy=True)
+            except ValueError as exc:
+                if 'Исходный файл не найден' not in str(exc):
+                    raise
+                relocated, _ = QFileDialog.getOpenFileName(self, 'Укажите исходный файл работы', str(path.parent), 'Все файлы (*)')
+                if not relocated:
+                    return
+                bundle = load_session(path, source_override=relocated, lazy=True)
+            report = bundle['report']
+            source = Path(report['source'])
+            states = bundle['states']
+            restored_references = bundle['references']
+            spacing = report.get('spacing_mm')
             if not self.open_file(str(source), report.get("nifti_axis", 2)):
                 return
-            for index, state in states.items():
-                if not 0 <= index < self.media.count or state["mask"].shape != self.media.frame(index).shape[:2]:
-                    raise ValueError("Размеры сохранённых масок не совпадают с исходником")
             self.states = states
             source = report.get("reference_source")
             if source and Path(source).is_file() and self.media.path.suffix.lower() == ".avi":
-                self.references, self.reference_source = load_tracings(self.media.path, self.canvas.image.shape[:2], self.media.count, source)
+                try:
+                    self.references, self.reference_source = load_tracings(self.media.path, self.canvas.image.shape[:2], self.media.count, source)
+                except Exception as exc:
+                    self.error(f"Работа восстановлена, но внешний эталон недоступен: {exc}")
             self.references.update(restored_references)
             if restored_references:
                 self.reference_source = source or "Сохранённая работа"
@@ -571,19 +667,40 @@ class Window(QMainWindow):
             self.error(exc)
 
     def set_overlay(self, mode):
-        if mode in ("Эталон EchoNet", "Без масок", "Вероятность ЛЖ") and self.tools.currentText() in ("Кисть", "Ластик", "Полигон"):
+        if mode in ("Эталон EchoNet", "Без масок", "Вероятность класса 1", "Неуверенность модели") and self.tools.currentText() in ("Кисть", "Ластик", "Полигон"):
             self.tools.setCurrentText("Просмотр")
         self.canvas.overlay_mode = mode
         self.update_heatmap()
         self.canvas.update()
 
+    def current_probability(self):
+        if not self.media or self.canvas.state is None:
+            return None
+        revision = self.canvas.state.get("_prediction_revision")
+        if revision is None or revision != self.probability_revisions.get(self.index):
+            return None
+        return self.probabilities.get(self.index)
+
+    def current_uncertainty(self):
+        if not self.media or self.canvas.state is None:
+            return None
+        revision = self.canvas.state.get("_prediction_revision")
+        if revision is None or revision != self.probability_revisions.get(self.index):
+            return None
+        return self.uncertainty_maps.get(self.index)
+
     def update_heatmap(self):
-        probability = self.probabilities.get(self.index) if self.media else None
+        uncertain = self.overlay.currentText() == "Неуверенность модели"
+        probability = self.current_uncertainty() if uncertain else self.current_probability()
         self.canvas.probability = probability
-        heat = self.overlay.currentText() == "Вероятность ЛЖ"
+        heat = uncertain or self.overlay.currentText() == "Вероятность класса 1"
         self.heat_scale.setVisible(heat and probability is not None)
         self.heat_hint.setVisible(heat)
-        if probability is None:
+        if uncertain:
+            self.heat_hint.setText("Красный — меньшая оценка уверенности, синий — большая. "
+                "Карта относится к исходному предсказанию, не к ручной правке; не калибрована и не доказывает ошибку."
+                if probability is not None else "Нет карты этого кадра в памяти. Обработайте кадр заново, подтвердив замену маски при необходимости.")
+        elif probability is None:
             self.heat_hint.setText("Нет карты вероятностей этого кадра. Обработайте его бинарной моделью. После открытия сохранённой работы требуется повторная обработка.")
         else:
             self.heat_hint.setText(
@@ -675,7 +792,7 @@ class Window(QMainWindow):
         self.edited()
 
     def change_component_filter(self, enabled):
-        if not self.media or self.busy or self.index not in self.probabilities:
+        if not self.media or self.busy or self.current_probability() is None:
             self.refresh()
             return
         self.pause()
@@ -694,7 +811,7 @@ class Window(QMainWindow):
         self.edited()
 
     def change_threshold(self, value):
-        if not self.media or self.busy or self.index not in self.probabilities:
+        if not self.media or self.busy or self.current_probability() is None:
             return
         self.pause()
         state = self.canvas.state
@@ -708,7 +825,7 @@ class Window(QMainWindow):
         self.rebuild_binary_mask(value)
         state["threshold"] = value
         state["edited"] = False
-        if self.overlay.currentText() != "Вероятность ЛЖ":
+        if self.overlay.currentText() != "Вероятность класса 1":
             self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.log("threshold_changed", threshold=value)
         self.edited()
@@ -734,8 +851,11 @@ class Window(QMainWindow):
         self.threshold_slider.blockSignals(True)
         self.threshold_slider.setValue(round(threshold*100))
         self.threshold_slider.blockSignals(False)
+        from .measurement import class_labels
+        for k, label in class_labels(self.canvas.state.get("model")).items():
+            self.classes.setItemText(k-1, f"{k} · {label} · " + ["зелёный", "жёлтый", "синий", "розовый"][k-1])
         self.update_heatmap()
-        available = self.index in self.probabilities and not self.busy
+        available = self.current_probability() is not None and not self.busy
         self.largest_region.blockSignals(True)
         self.largest_region.setChecked(self.canvas.state.get("largest_component", False))
         self.largest_region.blockSignals(False)
@@ -778,17 +898,17 @@ class Window(QMainWindow):
         if active:result.append('Площади: '+('нормализованная маска' if normalized else 'исходная маска'))
         info = self.canvas.state.get("model")
         if info:
-            result.append(f"Модель: {Path(info['checkpoint']).name} · выходов {info['outputs']}")
+            result.append(f"Модель: {Path(info.get('checkpoint', 'не указана')).name} · выходов {info.get('outputs', '?')}")
             if info.get('temporal'):
                 name=info.get('model_name','ConvLSTM')
-                if info.get('input_mode')=='repeated_frame':result.append(f"{name}: повтор снимка ×{info['sequence_length']}; без истории движения")
-                else:result.append(f"{name}: окно {info['sequence_length']}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
+                if info.get('input_mode')=='repeated_frame':result.append(f"{name}: повтор снимка ×{info.get('sequence_length', '?')}; без истории движения")
+                else:result.append(f"{name}: окно {info.get('sequence_length', '?')}, шаг {info.get('frame_stride',1)}; кадры {info.get('context_indices',[])}")
             if info.get("diagnostic_only"):
                 result.append("ВНИМАНИЕ: диагностическая модель переобучения на малой выборке")
         if reference is not None:
             result.append(f"Эталон ЛЖ: {int(reference.sum())*factor:.2f} {unit}²")
             label = self.reference_class.currentData()
-            if label is None and info and info.get("outputs") == 1:
+            if label is None and info and info.get("outputs") == 1 and class_labels(info)[1].lower() in ("lv cavity", "лж"):
                 label = 1
             if info and label is not None:
                 pred = self.canvas.state["mask"] == label
@@ -811,8 +931,9 @@ class Window(QMainWindow):
         value = max(self.start.value(), min(self.end.value(), value))
         try:
             frame = self.media.frame(value)
+            state = self.states.get(value) or self.empty_state(frame)
             self.index = value
-            self.canvas.set_frame(frame, self.states.get(value) or self.empty_state(frame))
+            self.canvas.set_frame(frame, state)
             self.refresh()
         except Exception as exc:
             self.error(exc)
@@ -871,7 +992,7 @@ class Window(QMainWindow):
         if name in ('Кисть','Ластик','Полигон') and self.measurement_panel.measure_mode.isChecked():
             self.measurement_panel.measure_mode.setChecked(False)
         self.canvas.tool = name
-        if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок", "Вероятность ЛЖ"):
+        if name in ("Кисть", "Ластик", "Полигон") and self.overlay.currentText() in ("Эталон EchoNet", "Без масок", "Вероятность класса 1", "Неуверенность модели"):
             self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.canvas.pending = []
         self.canvas.update()
@@ -934,6 +1055,7 @@ class Window(QMainWindow):
             self.canvas.snapshot()
             self.canvas.state.clear()
             self.canvas.state.update(self.empty_state(self.canvas.image))
+            self.canvas.state["edited"] = True
             self.edited()
 
     def predict(self):
@@ -944,7 +1066,7 @@ class Window(QMainWindow):
             self.error("Добавьте checkpoint модели проекта (.pt)")
             return
         self.pause()
-        if np.any(self.canvas.state["mask"]):
+        if self.canvas.state.get("edited") or np.any(self.canvas.state["mask"]):
             answer = QMessageBox.question(self, "Заменить маску", "Предсказание заменит текущую маску. Продолжить? Правку можно отменить.")
             if answer != QMessageBox.StandardButton.Yes:
                 return
@@ -964,6 +1086,22 @@ class Window(QMainWindow):
     def predicted(self, result, segmenter):
         self.segmenter = segmenter
         self.canvas.snapshot()
+        from uuid import uuid4
+        revision = uuid4().hex
+        self.canvas.state["_prediction_revision"] = revision
+        self.probability_revisions.pop(self.index, None)
+        self.probability_revisions[self.index] = revision
+        confidence = result.get("confidence")
+        if confidence is not None:
+            self.uncertainty_maps[self.index] = (1. - np.asarray(confidence,dtype=np.float32))
+        else:
+            self.uncertainty_maps.pop(self.index,None)
+        # Retain only a bounded number of recent full-resolution auxiliary maps.
+        while len(self.probability_revisions) > 16:
+            oldest = next(iter(self.probability_revisions))
+            self.probability_revisions.pop(oldest)
+            self.probabilities.pop(oldest,None)
+            self.uncertainty_maps.pop(oldest,None)
         probability = result["probabilities"]
         if probability is not None:
             self.probabilities[self.index] = probability.copy()
@@ -976,6 +1114,8 @@ class Window(QMainWindow):
         self.canvas.state["model"] = segmenter.info.copy()
         for key in ['context_indices','input_mode','history_available','repeated_frame_count']:
             if key in result:self.canvas.state['model'][key]=result[key]
+        if 'uncertainty' in result:
+            self.canvas.state['model']['uncertainty'] = dict(result['uncertainty'])
         self.canvas.state["edited"] = False
         self.overlay.setCurrentText("Сравнение" if self.references else "Рабочая маска")
         self.log("segmentation", model=self.canvas.state["model"])
@@ -1000,23 +1140,7 @@ class Window(QMainWindow):
             return False
         out = Path(base)/("echo_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f"))
         try:
-            out.mkdir(exist_ok=False)
             self.states[self.index] = self.canvas.state
-            frames = []
-            for index, state in sorted(self.states.items()):
-                metadata = {k: v for k, v in state.items() if k != "mask"}
-                metadata.update(source=str(self.media.path), frame_index=index,
-                                spacing_mm=self.spacing, calibration=self.calibration,
-                                timestamp_seconds=index/self.media.fps if self.media.fps else None)
-                reference_data = {}
-                if index in self.references:
-                    reference_data["reference_mask"] = self.references[index]
-                    metadata["reference_source"] = self.reference_source
-                    metadata["reference_structure"] = "LV cavity"
-                name = f"frame_{index:06d}.npz"
-                np.savez_compressed(out/name, image=self.media.frame(index), mask=state["mask"],
-                                    metadata_json=np.array(json.dumps(metadata, ensure_ascii=False)), **reference_data)
-                frames.append({"file": name, **metadata})
             report = {"schema_version": 1, "source": str(self.media.path),
                 "source_signature": [self.media.path.stat().st_size, self.media.path.stat().st_mtime_ns],
                 "nifti_axis": getattr(self.media, "axis", 2),
@@ -1025,18 +1149,22 @@ class Window(QMainWindow):
                 "range_inclusive": [self.start.value(), self.end.value()],
                 "source_fps": self.media.fps, "playback_fps": self.fps.value(),
                 "spacing_mm": self.spacing, "calibration": self.calibration,
-                "frames": frames, "events": self.events,
+                "events": self.events,
                 "note": "Сохранены посещённые с правками/предсказаниями кадры и текущий кадр. Диапазон — ссылки на исходное видео; видео не копируется. Нет автоматического обезличивания."}
-            (out/"session.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            from .session import save_session
+            save_session(out, self.media, self.states, report, self.references)
             self.dirty = False
             self.statusBar().showMessage(f"Сохранено: {out}")
-            QMessageBox.information(self, "Сохранено", f"{len(frames)} кадров и session.json\n{out}\nNPZ можно снова открыть в панели. Исходное видео сохраните отдельно.")
+            QMessageBox.information(self, "Сохранено", f"{len(self.states)} кадров и session.json\n{out}\nNPZ можно снова открыть в панели. Исходное видео сохраните отдельно.")
             return True
         except Exception as exc:
             self.error(f"Экспорт не завершён; неполная папка оставлена: {out}\n{exc}")
             return False
 
     def closeEvent(self, event):
+        if self.batch_dialog is not None and not self.batch_dialog.can_close():
+            event.ignore()
+            return
         if self.sequence_window.busy:
             self.sequence_window.pause();self.sequence_window.statusBar().showMessage("Дождитесь завершения обработки перед закрытием");event.ignore();return
         if self.busy:

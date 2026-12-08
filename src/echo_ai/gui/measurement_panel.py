@@ -5,7 +5,7 @@ import numpy as np
 from PySide6.QtCore import Qt,Signal
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QFormLayout,QGroupBox,QCheckBox,QSpinBox,QDoubleSpinBox,
     QLabel,QComboBox,QTabWidget,QTableWidget,QTableWidgetItem,QPushButton,QFileDialog,QMessageBox,QHeaderView)
-from .measurement import Normalization,normalize_mask,measure_mask,MEASUREMENTS,measurement_document,export_measurements,checked_mask
+from .measurement import Normalization,normalize_mask,measure_mask,MEASUREMENTS,measurement_document,export_measurements,checked_mask,class_labels
 from .workbench_ui import compact_form
 from .ui_paths import data_root
 
@@ -112,11 +112,11 @@ class MeasurementPanel(QWidget):
         if not active or self.raw is None:
             self.table.setRowCount(0);self.table.setColumnCount(0);self.rows=[];self._cache_key=None
             self.status.setText('Включите режим измерений.' if not active else 'Нет маски. Обработайте кадр или откройте файл с разметкой.');return
-        key=(self.options(),spacing,tuple(s.key for s in self.specs))
+        key=(self.options(),spacing,tuple(s.key for s in self.specs),tuple(class_labels(self.context.get("model")).items()))
         if key!=self._cache_key:
             self.processed=normalize_mask(self.raw,self.options());self.processed.setflags(write=False)
-            self.rows=measure_mask(self.processed,spacing,self.specs);self._cache_key=key
-        headers=['Камера']+[s.title+('\n'+unit+('²' if s.power==2 else '') if s.power else '') for s in selected]
+            self.rows=measure_mask(self.processed,spacing,self.specs,self.context.get("model"));self._cache_key=key
+        headers=['Класс']+[s.title+('\n'+unit+('²' if s.power==2 else '') if s.power else '') for s in selected]
         self.table.setColumnCount(len(headers));self.table.setHorizontalHeaderLabels(headers);self.table.setRowCount(len(self.rows))
         for n,row in enumerate(self.rows):
             self.table.setItem(n,0,QTableWidgetItem(row['label']))

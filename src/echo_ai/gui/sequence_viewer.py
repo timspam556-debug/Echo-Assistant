@@ -66,7 +66,7 @@ class SequenceViewer(QMainWindow):
             label.setAlignment(Qt.AlignmentFlag.AlignCenter);label.setStyleSheet('background:#080f1a;color:#a9bacf;border-radius:6px;')
             box.addWidget(label,1);self.panels.append(label);self.captions.append(caption);self.panel_boxes.append(wrapper)
         layout.addWidget(self.panel_host,1)
-        self.legend=QLabel('1 · ЛЖ · зелёный    2 · ЛП · жёлтый    3 · ПП · синий    4 · ПЖ · розовый')
+        self.legend=QLabel('1 · зелёный    2 · жёлтый    3 · синий    4 · розовый')
         self.legend.setWordWrap(True);layout.addWidget(self.legend)
         controls=QHBoxLayout()
         self.previous=self.button('Назад',lambda:self.step(-1),controls);self.previous.setToolTip('Предыдущий кадр · ←')
@@ -398,6 +398,8 @@ class SequenceViewer(QMainWindow):
                      context_indices=self.result.get('context_indices') if self.result else None,
                      history_available=self.result.get('history_available') if self.result else None,
                      repeated_frame_count=self.result.get('repeated_frame_count') if self.result else None) if self.media else {}
+        from .measurement import class_labels
+        self.legend.setText("    ".join(f"{k} · {name} · " + ["зелёный", "жёлтый", "синий", "розовый"][k-1] for k, name in class_labels(context.get("model")).items()))
         processed=self.measurement_panel.set_input(mask,context=context)
         if self.demo_active and mask is not None:
             # Independent of hidden measurement switches; raw predictions stay intact.

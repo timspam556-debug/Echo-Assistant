@@ -27,6 +27,8 @@ def display_rgb(image):
 class Media:
     def __init__(self, path, nifti_axis=2):
         self.path = Path(path)
+        stat = self.path.stat()
+        self.source_signature = [stat.st_size, stat.st_mtime_ns]
         self.cap = None
         self.array = self.nii = None
         self.count, self.fps = 1, 0.0
@@ -74,6 +76,8 @@ class Media:
             self.nii = nib.load(self.path)
             if len(self.nii.shape) not in (2, 3):
                 raise ValueError("Поддерживается 2D NIfTI или 3D массив X/Y/кадры; 4D пока не поддерживается")
+            if nifti_axis not in (0, 1, 2):
+                raise ValueError("Некорректная ось NIfTI")
             self.axis = nifti_axis
             self.count = self.nii.shape[self.axis] if len(self.nii.shape) == 3 else 1
             self.note = "NIfTI: выбранная ось трактуется как кадры. Масштаб задайте вручную; это может быть 3D объём"
@@ -97,7 +101,20 @@ class Media:
             if bgr is None:
                 raise ValueError("Не удалось прочитать изображение")
             self.array = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        self.frame(0)
+        try:
+            first = self.frame(0)
+            if first.ndim not in (2, 3) or not first.size or (first.ndim == 3 and first.shape[2] not in (3, 4)) or not np.isfinite(first).all():
+                raise ValueError("Некорректный исходный кадр")
+            if not np.isfinite(self.fps) or self.fps <= 0:
+                self.fps = 0.0
+            if self.mask is not None and self.metadata:
+                from .session import _state
+                defaults = dict(lines=[], markers=[], phase="Не задана", view="Не задана", model=None, edited=False)
+                defaults.update(self.metadata)
+                _state(defaults, self.mask, first.shape[:2])
+        except Exception:
+            self.close()
+            raise
 
     def frame(self, index):
         if not 0 <= index < self.count:

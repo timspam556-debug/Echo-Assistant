@@ -10,6 +10,10 @@ from scipy.ndimage import binary_fill_holes, distance_transform_edt
 LABELS={1:'ЛЖ',2:'ЛП',3:'ПП',4:'ПЖ'}
 VERSION='mask_measurement_v3'
 
+def class_labels(model=None):
+    declared = model.get('class_labels', {}) if isinstance(model, dict) else {}
+    return {k: str(declared.get(k, declared.get(str(k), f'Класс {k}'))) if isinstance(declared, dict) else f'Класс {k}' for k in range(1,5)}
+
 
 @dataclass(frozen=True)
 class Normalization:
@@ -104,9 +108,9 @@ MEASUREMENTS=(
 )
 
 
-def measure_mask(mask,spacing=None,specs=MEASUREMENTS):
+def measure_mask(mask,spacing=None,specs=MEASUREMENTS,model=None):
     value=checked_mask(mask);sx,sy=spacing_values(spacing);rows=[]
-    for k,label in LABELS.items():
+    for k,label in class_labels(model).items():
         binary=value==k
         rows.append(dict(class_id=k,label=label,present=bool(binary.any()),**{s.key:s.calculate(binary,sx,sy) for s in specs}))
     return rows
@@ -118,7 +122,7 @@ def mask_digest(mask):
 
 
 def measurement_document(raw,processed,options,spacing,context,specs=MEASUREMENTS):
-    rows=measure_mask(processed,spacing,specs)
+    rows=measure_mask(processed,spacing,specs,context.get("model"))
     return dict(version=VERSION,context=dict(context),normalization=asdict(options),spacing_mm=list(spacing) if spacing else None,
                 linear_unit='mm' if spacing else 'px',perimeter_method='exposed_pixel_cell_edges',
                 raw_mask_sha256=mask_digest(raw),processed_mask_sha256=mask_digest(processed),

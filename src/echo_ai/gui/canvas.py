@@ -26,6 +26,7 @@ class Canvas(QWidget):
         self.zoom, self.pan = 1., QPointF()
         self.pending, self.last, self.drag = [], None, None
         self.undo_stack = []
+        self.redo_stack = []
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def set_frame(self, image, state):
@@ -33,6 +34,7 @@ class Canvas(QWidget):
         self.preview_mask=None;self.preview_title=""
         self.pending, self.last = [], None
         self.undo_stack = []
+        self.redo_stack = []
         self.update()
 
     def fit(self):
@@ -56,13 +58,25 @@ class Canvas(QWidget):
         return None
 
     def snapshot(self):
+        self.redo_stack.clear()
         self.undo_stack.append(copy.deepcopy(self.state))
         self.undo_stack = self.undo_stack[-12:]
 
     def undo(self):
         if self.isEnabled() and self.state is not None and self.undo_stack:
+            self.redo_stack.append(copy.deepcopy(self.state))
             self.state.clear()
             self.state.update(self.undo_stack.pop())
+            self.pending = []
+            self.changed.emit()
+            self.update()
+
+    def redo(self):
+        if self.isEnabled() and self.state is not None and self.redo_stack:
+            self.undo_stack.append(copy.deepcopy(self.state))
+            self.undo_stack = self.undo_stack[-12:]
+            self.state.clear()
+            self.state.update(self.redo_stack.pop())
             self.pending = []
             self.changed.emit()
             self.update()
@@ -75,7 +89,7 @@ class Canvas(QWidget):
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Откройте видео, последовательность или снимок")
             return
         rgb = display_rgb(self.image).copy()
-        if self.overlay_mode == "Вероятность ЛЖ" and self.probability is not None:
+        if self.overlay_mode in ("Вероятность класса 1", "Неуверенность модели") and self.probability is not None:
             # Fixed 0..1 colour scale, never normalised to this frame's extrema.
             values = np.clip(self.probability, 0., 1.)
             stops = [0., 1/3, 2/3, 1.]
