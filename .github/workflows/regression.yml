@@ -30,6 +30,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Check release paths in the index and ZIP
+        run: |
+          python -B scripts/review/check_release_tree.py --self-test
+          python -B scripts/review/check_release_tree.py --repo .
+          git archive --format=zip --prefix=Echo-Assistant/ -o "$RUNNER_TEMP/echo-source.zip" HEAD
+          python -B scripts/review/check_release_tree.py --zip "$RUNNER_TEMP/echo-source.zip"
       - name: Install Qt runtime libraries
         run: |
           sudo apt-get update
