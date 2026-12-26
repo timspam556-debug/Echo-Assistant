@@ -6,7 +6,7 @@ Echo Assistant brings ultrasound video viewing, PyTorch segmentation, interactiv
 
 > Research prototype only. Not a medical device or a diagnostic tool. Clinical performance and the reliability of measurements have not been established.
 
-[Русская документация](README.ru.md) · [Pipeline](docs/PIPELINE.md) · [Historical validation](docs/CLOUD_VALIDATION_RU.md)
+[Русская документация](README.ru.md) · [Implemented architecture](docs/ARCHITECTURE.md) · [Historical validation](docs/CLOUD_VALIDATION_RU.md)
 
 ## Capabilities
 
@@ -86,7 +86,7 @@ Do not load checkpoints from untrusted sources. Class indices without explicit c
 python scripts/review/run_regression.py
 ```
 
-This headless regression runner executes the supported review, data and dataset-editor tests without training. Historical documentation records **94 passing tests across 20 files** in the final cloud regression, including synthetic end-to-end testing. This is a software regression result, not a medical segmentation accuracy measurement or a claim that the current commit has been retested.
+This headless regression runner executes the supported review, data and dataset-editor tests without training. Historical documentation records **94 passing tests across 20 files** in the final cloud regression, including synthetic end-to-end testing. This is a software regression result, not a medical segmentation accuracy measurement or a clinical validation result. The initial portfolio-readiness CI run also passed; subsequent commits are checked independently by GitHub Actions.
 
 - [Cloud integration report](docs/CLOUD_VALIDATION_RU.md)
 - [Feature validation report](docs/FEATURES_RU.md)
