@@ -41,3 +41,11 @@ venv/
 *.nii
 *.nii.gz
 *.npz
+
+
+# Review state and local build artifacts
+review.json
+edited_masks/
+*.log
+/build/
+*.exe

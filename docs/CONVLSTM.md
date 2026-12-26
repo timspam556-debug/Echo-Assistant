@@ -54,7 +54,7 @@ The read-only check validates immutable files/groups, causal indices and native/
 Runs go to outputs/training/temporal/<timestamp>. Files: best.pt, last.pt and epoch_005.pt etc every five epochs, config.json, selection.json, history.jsonl. The original weights are preserved. A new run from --checkpoint may use a temporal or ordinary source; --resume requires a temporal checkpoint, unchanged data/context/optimizer settings and sibling best.pt, and preserves the historical best.
 
 ```powershell
-python scripts/training/train_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --resume "FULL_PATH_TO_LAST.pt" --epochs 40 --threads 5
+python scripts/training/train_temporal.py --data "./dataset\cardiacudc_temporal_v1" --resume "FULL_PATH_TO_LAST.pt" --epochs 40 --threads 5
 ```
 
 Here 40 is the final total epoch, not an extra 40.
@@ -66,7 +66,7 @@ Use `python echo_sequence_viewer.py` for causal video/NIfTI inference and direct
 The evaluator can export native masks and comparison images (source image, single-frame prediction, temporal prediction, supplied mask):
 
 ```powershell
-python scripts/training/train_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --checkpoint "FULL_PATH_TO_BEST.pt" --eval-only --export-dir "C:\Users\username\Documents\ChatGPT\ML\temporal_review" --threads 5
+python scripts/training/train_temporal.py --data "./dataset\cardiacudc_temporal_v1" --checkpoint "FULL_PATH_TO_BEST.pt" --eval-only --export-dir "C:\Users\username\Documents\ChatGPT\ML\temporal_review" --threads 5
 ```
 
 The export directory must be new. Pillow (already used by the dataset editor) is required only for PNG exports. The GUI and evaluator both consume a full causal window per prediction, resetting state between windows.
@@ -81,7 +81,6 @@ The temporal cell uses spatial input/state convolutions and LSTM gates, without 
 Run a separate experiment from the previous experiment's best checkpoint (epoch 28):
 
 ```powershell
-cd "C:\Users\username\Echo-Assistant"
 .\scripts\training\run_convlstm_stride2.cmd
 ```
 
@@ -97,18 +96,17 @@ The training and validation datasets both use the chosen stride; single/repeated
 ## Five frames with source-frame stride 4
 
 ```powershell
-cd "C:\Users\username\Echo-Assistant"
 .\scripts\training\run_convlstm_stride4.cmd
 ```
 
 This uses `[t-16,t-12,t-8,t-4,t]`, spanning 17 source-frame positions. It starts from the SAME epoch-28 checkpoint as the stride-2 launcher, with the same optimizer initialization, loss, frozen backbone, 20 experiment epochs and 400/100 target split. This isolates the sampling change instead of compounding it with the stride-2 trained weights. Results go to a new timestamped training folder. Starting a launcher is the user's action; preparing the cache does not train a model.
 
-The separate cache is `C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1`. Its native samples and CSV manifests are copied byte-for-byte from `cardiacudc_temporal_v1`, preserving mask revisions, quality weights and split membership. Existing cached frames are copied exactly. Only missing historical frames are read from original NIfTI volumes, checked against recorded volume hashes, and preprocessed. No labels are added or reassessed.
+The separate cache is `./dataset\cardiacudc_temporal_context17_v1`. Its native samples and CSV manifests are copied byte-for-byte from `cardiacudc_temporal_v1`, preserving mask revisions, quality weights and split membership. Existing cached frames are copied exactly. Only missing historical frames are read from original NIfTI volumes, checked against recorded volume hashes, and preprocessed. No labels are added or reassessed.
 
 To reproduce preparation in a new output folder:
 
 ```powershell
-python scripts/data/extend_temporal_context.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_v1" --output "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1" --max-context 17 --threads 2
+python scripts/data/extend_temporal_context.py --data "./dataset\cardiacudc_temporal_v1" --output "./dataset\cardiacudc_temporal_context17_v1" --max-context 17 --threads 2
 ```
 
 Preparation refuses an existing output folder and keeps `complete=false` on failure. `python scripts/data/test_extend_temporal_context.py` checks preservation of samples, splits, weights and cached pixels, causal padding and rejection of changed source volumes.
@@ -121,11 +119,10 @@ Verified prepared cache: 400 training / 100 validation targets, 102 source seque
 ## Compact hard-example experiment (120 + 40 training targets)
 
 ```powershell
-cd "C:\Users\username\Echo-Assistant"
 .\scripts\training\run_convlstm_hard.cmd
 ```
 
-This launches joint U-Net + ConvLSTM fine-tuning for 20 experiment epochs, with the same window length 5, stride 4, loss, learning rates (`1e-4` temporal / `1e-5` U-Net) and 5 CPU threads. It starts from the exact mining checkpoint snapshot saved as `starting_point.pt` in `C:\Users\username\Echo Ai\dataset\cardiacudc_hard160_v1`. It does not resume an old optimizer or overwrite the original checkpoints. Preparation itself never runs training.
+This launches joint U-Net + ConvLSTM fine-tuning for 20 experiment epochs, with the same window length 5, stride 4, loss, learning rates (`1e-4` temporal / `1e-5` U-Net) and 5 CPU threads. It starts from the exact mining checkpoint snapshot saved as `starting_point.pt` in `./dataset\cardiacudc_hard160_v1`. It does not resume an old optimizer or overwrite the original checkpoints. Preparation itself never runs training.
 
 The new training manifest contains 120 hard targets and 40 ordinary targets. Hardness is `1 - per-frame macro Dice + 0.25 * foreground class-confusion rate`, ranked by the frozen snapshot's native-resolution predictions. Frame Dice uses the same foreground classes present in truth or any comparison prediction, excluding jointly absent classes. Ordinary targets are sampled reproducibly from the upper half of training-frame Dice values. Selection is disjoint, deduplicated by source pixel hash, with at most 4 targets per sequence and 8 per patient. Limits cover both groups together. Selection fails explicitly if quotas cannot be met.
 
@@ -143,7 +140,7 @@ Artifacts in the new dataset:
 Reproduce in a NEW output folder:
 
 ```powershell
-python scripts/data/prepare_hard_temporal.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_temporal_context17_v1" --checkpoint "outputs/training/temporal/20261119_192953_592723/best.pt" --output "C:\Users\username\Echo Ai\dataset\cardiacudc_hard160_v1" --hard 120 --regular 40 --threads 2
+python scripts/data/prepare_hard_temporal.py --data "./dataset\cardiacudc_temporal_context17_v1" --checkpoint "outputs/training/temporal/20261119_192953_592723/best.pt" --output "./dataset\cardiacudc_hard160_v1" --hard 120 --regular 40 --threads 2
 ```
 
 `python scripts/data/test_hard_temporal.py` checks deterministic balanced selection, duplicate rejection, absent-class scoring, validation preservation and that neither a validation sample nor an optimizer is used during mining. The builder verifies selected cached tensors, resized targets and annotation weights against the source after materialization, and validates both final splits before returning success.

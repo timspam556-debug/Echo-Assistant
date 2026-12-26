@@ -79,7 +79,7 @@ python scripts/review/run_regression.py
 
 Запускаются только тесты review, data и редактора датасета. Обучение не запускается.
 Результаты проверки базовой интеграции — в docs/CLOUD_VALIDATION_RU.md;
-дополнительных функций — в docs/FEATURES_RU.md и docs/regression.log.
+дополнительных функций — в docs/FEATURES_RU.md.
 Исторический TECHNICAL_HANDOFF_RU.md описывает входную версию, а не статус обновлённой.
 
 ## Структура

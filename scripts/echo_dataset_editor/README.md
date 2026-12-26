@@ -6,7 +6,6 @@
 ## Запуск в Windows
 
 ```powershell
-cd C:\Users\username\Echo-Assistant
 python -m pip install -r scripts\echo_dataset_editor\requirements.txt
 python scripts\echo_dataset_editor\main.py
 ```
@@ -77,8 +76,8 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 Нажмите **Открыть папку** и выберите:
 
-- `C:\Users\username\Echo Ai\dataset\cardiacUDC_prepared`
-- либо `C:\Users\username\Echo Ai\dataset\cardiacUDC_filled`
+- `./dataset\cardiacUDC_prepared`
+- либо `./dataset\cardiacUDC_filled`
 
 Редактор читает `manifest.csv`, открывает существующие `sample_path` из `samples/`
 и `review/`. Строки без сохранённого кадра пропускаются. В NPZ используются

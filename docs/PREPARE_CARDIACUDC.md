@@ -1,11 +1,10 @@
-> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `C:\Users\username\Echo Ai\dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
+> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `./dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
 
 # Подготовка CardiacUDC
 
 Запустите `scripts/data/prepare_cardiacudc.py` в IDE или из PowerShell:
 
 ```powershell
-cd C:\Users\username\Echo-Assistant
 python scripts/data/prepare_cardiacudc.py
 ```
 
@@ -76,7 +75,7 @@ partial_run=true указывает на использование лимита
 
 ```powershell
 python scripts/data/fill_cardiacudc.py
-python scripts/review/view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group review
+python scripts/review/view_cardiacudc.py --data "./dataset\cardiacUDC_filled" --group review
 ```
 
 Скрипт читает уже подготовленную папку cardiacUDC_prepared и создаёт новую
@@ -109,7 +108,7 @@ cardiacUDC_filled. Повторная обработка архива не тр�
 В окне отображаются текущая оценка и общие счётчики.
 
 Для исправленных масок запускайте:
-python scripts/review/view_cardiacudc.py --data "C:\Users\username\Echo Ai\dataset\cardiacUDC_filled" --group all
+python scripts/review/view_cardiacudc.py --data "./dataset\cardiacUDC_filled" --group all
 
 Оценки prepared и filled хранятся отдельно: правильность маски одной версии
 не подтверждает другую. Исходные NPZ и manifest.csv не изменяются.

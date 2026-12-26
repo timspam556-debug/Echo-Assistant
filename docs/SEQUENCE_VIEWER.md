@@ -3,7 +3,6 @@
 Запуск из терминала VS Code:
 
 ```powershell
-cd "C:\Users\username\Echo-Assistant"
 python echo_sequence_viewer.py
 ```
 
@@ -16,7 +15,7 @@ python echo_sequence_viewer.py
 Можно открыть источник сразу:
 
 ```powershell
-python echo_sequence_viewer.py --source "C:\Users\username\Echo Ai\dataset\cardiacUDC\cardiacUDC_dataset.z01"
+python echo_sequence_viewer.py --source "./dataset\cardiacUDC\cardiacUDC_dataset.z01"
 ```
 
 Доступны 364 записи оригинального архива. В разделе «Источник» панели инструментов выберите запись в списке: поиск работает по части имени. Кнопки «Запись» переключают последовательности. Ползунок, поле номера и стрелки клавиатуры переключают кадры, пробел запускает/останавливает воспроизведение. Нумерация кадров начинается с нуля. FPS для NIfTI задаётся вручную: это скорость просмотра, не измеренная частота съёмки.

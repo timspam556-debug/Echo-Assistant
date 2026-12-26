@@ -1,6 +1,6 @@
 # Эксперимент: полость ЛЖ, CAMUS + EchoNet, 400 кадров
 
-Команды выполняются из `C:\Users\username\Echo-Assistant`.
+Команды выполняются из корня проекта.
 
 ```powershell
 python -m pip install -r requirements/mixed.txt
@@ -14,7 +14,7 @@ CardiacUDC исключён из текущего эксперимента; ис
 python scripts/data/prepare_mixed_lv.py
 ```
 
-Выход: `C:\Users\username\Echo Ai\dataset\mixed_lv_400_camus_echonet_v1`.
+Выход: `./dataset\mixed_lv_400_camus_echonet_v1`.
 Сборщик не перезаписывает существующую папку. Для новой версии используйте
 `--output`. Обучение принимает только завершённую сборку с complete=true.
 

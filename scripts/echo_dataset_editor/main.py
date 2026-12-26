@@ -212,7 +212,7 @@ class DatasetFolderDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel('Вставьте путь к папке с manifest.csv или подпапками images/masks:'))
         self.path_edit = QLineEdit()
-        self.path_edit.setPlaceholderText(r'C:\Users\username\Echo Ai\dataset\cardiacUDC_filled')
+        self.path_edit.setPlaceholderText(r'./dataset\cardiacUDC_filled')
         layout.addWidget(self.path_edit)
         choices = QHBoxLayout()
         for name in ('cardiacUDC_filled', 'cardiacUDC_prepared'):

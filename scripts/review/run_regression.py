@@ -15,7 +15,11 @@ def main():
                    ECHO_AI_GUI_SETTINGS=str(Path(directory)/'settings.ini'),
                    OMP_NUM_THREADS='2', OPENBLAS_NUM_THREADS='2')
         for folder in ('review', 'data', 'echo_dataset_editor'):
-            for test in sorted((ROOT/'scripts'/folder).glob('test_*.py')):
+            tests = sorted((ROOT/'scripts'/folder).glob('test_*.py'))
+            if not tests:
+                failed.append(f'No test modules in scripts/{folder}')
+                continue
+            for test in tests:
                 name = str(test.relative_to(ROOT))
                 print('RUN', name, flush=True)
                 try:

@@ -80,6 +80,16 @@ The supplied historical integration validation was performed on Linux; Windows i
 
 Do not load checkpoints from untrusted sources. Class indices without explicit checkpoint semantics are not automatically interpreted as cardiac chambers.
 
+## Try the pipeline without a dataset
+
+After installing the dependencies, run the synthetic integration test from the project root.
+
+```bash
+python scripts/review/test_cloud_pipeline.py -v
+```
+
+The test creates temporary video and model fixtures, runs all three architectures, edits a mask, restores a session and checks report export. Expect `OK` in the terminal. The temporary outputs are discarded. This checks software behavior only.
+
 ## Validation
 
 ```bash
@@ -90,7 +100,7 @@ This headless regression runner executes the supported review, data and dataset-
 
 - [Cloud integration report](docs/CLOUD_VALIDATION_RU.md)
 - [Feature validation report](docs/FEATURES_RU.md)
-- [Regression log](docs/regression.log)
+- [Regression workflow](.github/workflows/regression.yml)
 
 ## Repository layout
 
