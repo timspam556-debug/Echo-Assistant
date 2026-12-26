@@ -6,6 +6,8 @@ A local desktop application that brings PyTorch segmentation, interactive mask c
 
 > **Research prototype.** Not a medical device or diagnostic tool. Clinical accuracy and measurement reliability have not been established.
 
+> **Non-commercial source-visible project.** Commercial use is prohibited without the copyright holder's prior written permission. See [publication notice](NOTICE.md).
+
 [Русская документация](README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Feature validation](docs/FEATURES_RU.md) · [Historical integration report](docs/CLOUD_VALIDATION_RU.md)
 
 ## Engineering highlights
@@ -159,4 +161,4 @@ For a Git checkout, check tracked release paths with `python -B scripts/review/c
 - Clinical validation, EF or volume estimation and automatic cardiac phase detection are outside the verified feature scope.
 - Large sequences, compressed DICOM decoding, fresh Windows installations and visible GUI behavior need separate verification.
 - Obtain the relevant rights and permissions for any data, checkpoints or example assets before redistribution.
-- No open-source license is currently supplied. Code licensing is pending an ownership and contribution review.
+- This is source-visible material for non-commercial research, education and portfolio demonstration. Commercial use is prohibited without the copyright holder's prior written permission. No open-source license or general redistribution permission is granted; see [NOTICE.md](NOTICE.md). External datasets, weights and dependencies remain subject to their own terms.

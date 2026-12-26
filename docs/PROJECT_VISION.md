@@ -76,7 +76,7 @@ docker compose down
 |---|---|---|
 | [CAMUS](https://www.creatis.insa-lyon.fr/Challenge/camus/) | A2C/A4C, контуры, ED/ES, проверка биплановой геометрии | Научный формат требует адаптера; доступность конкретных разметок и условия использования проверяются перед загрузкой |
 | [EchoNet-Dynamic](https://echonet.github.io/dynamic/) | Видео A4C, сегментация, фазы, сравнение с опубликованными объёмами/LVEF | Нет парной A2C; сам по себе не валидирует биплановый процесс и DICOM-импорт |
-| [Orthanc](https://orthanc.uclouvain.be/book/users/username) и [DICOMweb plugin](https://orthanc.uclouvain.be/book/plugins/dicomweb.html) | Локальное хранение DICOM и проверка обмена | Эмуляция не заменяет испытания с PACS конкретного учреждения |
+| [Orthanc](https://orthanc.uclouvain.be/book/users/docker.html) и [DICOMweb plugin](https://orthanc.uclouvain.be/book/plugins/dicomweb.html) | Локальное хранение DICOM и проверка обмена | Эмуляция не заменяет испытания с PACS конкретного учреждения |
 | pydicom, декодеры, OpenCV, SimpleITK | DICOM, видео, научные форматы и преобразования | Поддержка сжатия и сохранение геометрии требуют отдельных тестов |
 | PyTorch, NumPy, pytest | Модели, измерения, воспроизводимые проверки | Наличие инструментов не означает наличие обученной модели |
 
