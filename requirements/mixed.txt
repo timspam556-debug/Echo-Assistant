@@ -1,0 +1,2 @@
+-r training.txt
+scikit-image>=0.24

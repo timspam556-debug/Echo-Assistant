@@ -1,0 +1,79 @@
+name: Training CPU regressions
+'on': [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  cpu-training:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OMP_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+      CUDA_VISIBLE_DEVICES: ''
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only test dependencies
+        run: |
+          python -m pip download --only-binary=:all: --no-deps \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --dest "$RUNNER_TEMP/echo-cpu-wheel" 'torch>=2.6,<3'
+          python -m pip install --only-binary=:all: \
+            "$RUNNER_TEMP"/echo-cpu-wheel/torch-*.whl \
+            'numpy>=1.24,<3' 'opencv-python-headless>=4.10,<6' 'Pillow>=10'
+          python -m pip check
+      - name: Run synthetic regression suites
+        working-directory: scripts/training
+        run: |
+          python - <<'PY'
+          import importlib
+          import unittest
+          import cv2, numpy, PIL, torch
+          if torch.version.cuda is not None:
+              raise SystemExit("Expected a CPU-only PyTorch wheel")
+          print("versions:", torch.__version__, numpy.__version__, cv2.__version__, PIL.__version__)
+          torch.set_num_threads(2)
+          suite = unittest.TestSuite()
+          for name, minimum in (("test_training_review", 10), ("test_temporal", 10), ("test_unet3d", 9)):
+              tests = unittest.defaultTestLoader.loadTestsFromModule(importlib.import_module(name))
+              if tests.countTestCases() < minimum:
+                  raise SystemExit(f"{name}: expected at least {minimum} tests")
+              suite.addTests(tests)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped:
+              raise SystemExit(1)
+
+          from echo_ai.models import UNet
+          from echo_ai.losses import ForegroundSegmentationLoss
+          torch.manual_seed(29)
+          model = UNet(out_channels=5, base_channels=2).train()
+          images = torch.randn(2, 1, 32, 32)
+          targets = torch.randint(0, 5, (2, 32, 32))
+          before = model.out.weight.detach().clone()
+          model.zero_grad(set_to_none=True)
+          loss = ForegroundSegmentationLoss()(model(images), targets)
+          loss.backward()
+          grad = model.out.weight.grad
+          if not torch.isfinite(loss) or grad is None or not torch.isfinite(grad).all() or not grad.abs().any():
+              raise RuntimeError("CPU training: invalid loss or output-head gradient")
+          torch.optim.Adam(model.parameters(), lr=1e-3).step()
+          if not torch.isfinite(model.out.weight).all() or torch.equal(before, model.out.weight):
+              raise RuntimeError("CPU training: output head did not update correctly")
+          print("1 synthetic CPU Adam step OK")
+          PY
+      - name: Verify tests left the checkout unchanged
+        run: |
+          state="$(git status --porcelain --untracked-files=all --ignored)"
+          if [ -n "$state" ]; then
+            echo "CPU regressions left files or modifications in the checkout" >&2
+            exit 1
+          fi

@@ -1,0 +1,11 @@
+# Linux CPU, Python 3.12. Install torch==2.8.0+cpu from the official CPU index first.
+# Headless OpenCV is intentional: GUI is provided by PySide6, not OpenCV.
+numpy==2.3.5
+opencv-python-headless==4.14.0.94
+PySide6==6.12.1
+nibabel==5.5.0
+pydicom==3.0.2
+scikit-image==0.26.0
+scipy==1.17.0
+matplotlib==3.10.8
+Pillow==13.0.0

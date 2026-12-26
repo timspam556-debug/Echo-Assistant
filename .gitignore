@@ -1,0 +1,51 @@
+.vscode/
+__pycache__/
+/runs/
+/runs_multiclass/
+/runs_overfit/
+
+# Generated outputs, local checkpoints and legacy binaries
+/outputs/
+/models/*
+!/models/README.md
+/artifacts/
+
+# Local annotation exports (keep on disk, never commit)
+video_accepted*.zip
+echo_accepted*.zip
+
+# Local environments and tool caches
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+
+# Credentials and machine-specific settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local datasets, checkpoints, generated media and exports
+/data/
+/datasets/
+/dataset/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.dcm
+*.nii
+*.nii.gz
+*.npz
+
+
+# Review state and local build artifacts
+review.json
+edited_masks/
+*.log
+/build/
+*.exe
