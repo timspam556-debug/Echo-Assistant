@@ -16,7 +16,7 @@ A local desktop application that brings PyTorch segmentation, interactive mask c
 - **Video-aware review:** batch inference, editable masks, per-frame undo/redo and temporal checks based on area, overlap, centroid displacement and fragmentation.
 - **Failure-aware persistence:** SHA-256 source verification for modern sessions, recovery of completed batch frames, isolation of batch jobs from current manual edits and checked exports.
 
-The source-only distribution contains application code, model architectures, training utilities, documentation and tests. It does **not** contain patient recordings, datasets or model weights.
+The repository contains application code, model architectures, training utilities, documentation and tests. It does **not** contain patient recordings or datasets. Three selected inference-only checkpoints are available separately in the [research model release](https://github.com/timspam556-debug/Echo-Assistant/releases/tag/model-weights-v1); see [models/README.md](models/README.md).
 
 ## Try the synthetic demo first
 
@@ -100,7 +100,7 @@ Windows CLI and offscreen GUI checks were run with an existing environment; a fr
 ### Using the workbench
 
 1. Open a local image or video (select the frame axis for NIfTI when required).
-2. To run inference, select a trusted compatible `.pt` or `.pth` checkpoint. Model weights and datasets are not supplied.
+2. Download a selected inference-only `.pt` checkpoint from the [research model release](https://github.com/timspam556-debug/Echo-Assistant/releases/tag/model-weights-v1) and save it under `models/`, or select another trusted compatible checkpoint. The dataset is not supplied.
 3. Segment the current frame or a selected range, then inspect and correct the masks.
 4. Check spatial calibration before interpreting geometric measurements. Without calibration, values are displayed in pixels.
 5. Save a session to a separate directory and preserve its original media and NPZ files.
