@@ -80,7 +80,24 @@ The supplied historical integration validation was performed on Linux; Windows i
 
 Do not load checkpoints from untrusted sources. Class indices without explicit checkpoint semantics are not automatically interpreted as cardiac chambers.
 
-## Try the pipeline without a dataset
+## Synthetic demo
+
+Generate a three-panel preview from four geometric shapes. The demo introduces a hole and an isolated pixel, then checks that mask normalization corrects exactly ten pixels and preserves the original mask. It uses fictional spacing and runs without model weights, a display or video codecs.
+
+From the repository root with dependencies installed, choose a new output directory.
+
+```bash
+PYTHONPATH=src python -B scripts/demo/synthetic_demo.py --out outputs/demo
+```
+
+```powershell
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+.\.venv\Scripts\python.exe -B scripts/demo/synthetic_demo.py --out outputs/demo
+```
+
+Open `outputs/demo/preview.png` to compare the generated input, deliberately damaged mask and corrected result. The folder also contains `demo.npz` and `measurements.json`. Omit `--out outputs/demo` for an in-memory check. Existing directories are never overwritten.
+
+## Synthetic model integration test
 
 After installing the dependencies, run the synthetic integration test from the project root.
 

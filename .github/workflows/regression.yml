@@ -41,5 +41,13 @@ jobs:
           python -m pip check
       - name: Compile Python code
         run: python -m compileall -q src scripts echo_gui.py echo_sequence_viewer.py
+      - name: Verify synthetic demo and exports
+        env:
+          PYTHONPATH: src
+        run: |
+          python -B scripts/demo/synthetic_demo.py --out "$RUNNER_TEMP/echo-demo"
+          for file in preview.png demo.npz measurements.json; do
+            test -s "$RUNNER_TEMP/echo-demo/$file"
+          done
       - name: Run supported headless regression
         run: python scripts/review/run_regression.py
