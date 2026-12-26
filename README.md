@@ -10,6 +10,10 @@ A local desktop application that brings PyTorch segmentation, interactive mask c
 
 [Русская документация](README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Feature validation](docs/FEATURES_RU.md) · [Historical integration report](docs/CLOUD_VALIDATION_RU.md)
 
+![Generated geometry: input, seeded mask and normalized mask](docs/demo/synthetic-workflow.png)
+
+*Actual output from the synthetic demo below. No patient data, model prediction or clinical claim.*
+
 ## Engineering highlights
 
 - **Three segmentation architectures:** frame-based U-Net, ConvLSTM and causal 3D U-Net, with model-specific preprocessing and restoration to source coordinates.
@@ -37,7 +41,9 @@ $env:PYTHONPATH = (Resolve-Path .\src).Path
 python -B scripts/demo/synthetic_demo.py --out outputs/demo
 ```
 
-Open `outputs/demo/preview.png` to compare synthetic input, a seeded mask and the normalized mask. The output also contains `demo.npz` and `measurements.json`. Omit `--out outputs/demo` to check in memory; existing output directories are never overwritten. The preview is generated locally rather than bundled in the source tree.
+Open `outputs/demo/preview.png` to compare synthetic input, a seeded mask and the normalized mask. The output also contains `demo.npz` and `measurements.json`. Omit `--out outputs/demo` to check in memory; existing output directories are never overwritten. The same example preview is shown above; the command generates a fresh local copy.
+
+The actual workbench also [opens, edits and exports this synthetic example](docs/demo/synthetic-gui-workflow.png). The three screenshots are from the offscreen PySide6 GUI, not illustrations. To reproduce them after installing the full GUI dependencies, run `python -B scripts/demo/synthetic_gui_demo.py --out outputs/gui-demo` from the root. The script exercises a brush click and verifies JSON export locally; reports contain source paths and must not be published without review. No model or patient data is used.
 
 ## Capabilities
 

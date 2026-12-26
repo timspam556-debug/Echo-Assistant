@@ -15,6 +15,7 @@ review_log.json dataset_index.json""".split())
 SAFE = set("""py pyi c cpp h hpp md rst txt toml yaml yml json ini cfg
 xml html css js ts sh ps1 cmd bat gitignore gitattributes editorconfig
 license""".split())
+DEMO_FILES = {"docs/demo/synthetic-workflow.png", "docs/demo/synthetic-gui-workflow.png"}  # reviewed generated geometry only
 PLAIN = {"readme", ".env.example", "license", "copying", "notice", "dockerfile", "makefile"}
 
 def reason(path, isdir):
@@ -30,7 +31,7 @@ def reason(path, isdir):
                 or re.search(r"(^|[._-])(credentials?|secrets?|tokens?|(?:private|api)[._-]?key)([._-]|$)", p)):
             return "restricted name"
     name = path.rsplit("/", 1)[-1]
-    if not isdir and name not in PLAIN and (
+    if not isdir and path not in DEMO_FILES and name not in PLAIN and (
             "." not in name or name.rsplit(".", 1)[1] not in SAFE):
         return "non-source file"
     return ""
@@ -81,8 +82,8 @@ def scan(rows, log=print):
 def selftest():
     bad = [".git/config", "review.json", "edited_masks/a.png", "logs/a.txt",
            "a.pt", "v.mp4", "a.dcm", "nested.zip", ".env.local", "a.pem",
-           "patient_notes.json", "../a.py", "/a.md", "C:/a.md", "a\\b.md", "a.md:alt", "nul.txt"]
-    for name in bad + ["README.md", ".env.example", "src/main.py", "annotation_prediction.py"]:
+           "patient_notes.json", "docs/demo/unreviewed.png", "../a.py", "/a.md", "C:/a.md", "a\\b.md", "a.md:alt", "nul.txt"]
+    for name in bad + ["README.md", ".env.example", "src/main.py", "annotation_prediction.py", "docs/demo/synthetic-workflow.png", "docs/demo/synthetic-gui-workflow.png"]:
         if bool(reason(name.casefold(), False)) != (name in bad):
             raise ValueError(f"self-test: {name}")
     buf = io.BytesIO()
@@ -94,7 +95,7 @@ def selftest():
         raise ValueError("scan self-test")
     if scan([("ok.py", False, True)], quiet) != 1:
         raise ValueError("special entry self-test")
-    print(f"self-test OK: {len(bad) + 7} cases")
+    print(f"self-test OK: {len(bad) + 9} cases")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
