@@ -116,6 +116,8 @@ Do not load checkpoints from untrusted sources. Class indices without explicit c
 
 ## Validation
 
+[Patient-level evaluation protocol and offline scorer](docs/EVALUATION_PROTOCOL.md). Published checkpoints lack complete verified training patient lists and explicit class semantics; independent test-set results are not available.
+
 Software checks on release source revision `72787e8`:
 
 | Suite | Verified result |
