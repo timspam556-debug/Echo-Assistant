@@ -76,8 +76,8 @@ Remove-Item Env:QT_QPA_PLATFORM
 
 Нажмите **Открыть папку** и выберите:
 
-- `./dataset\cardiacUDC_prepared`
-- либо `./dataset\cardiacUDC_filled`
+- `dataset\cardiacUDC_prepared`
+- либо `dataset\cardiacUDC_filled`
 
 Редактор читает `manifest.csv`, открывает существующие `sample_path` из `samples/`
 и `review/`. Строки без сохранённого кадра пропускаются. В NPZ используются

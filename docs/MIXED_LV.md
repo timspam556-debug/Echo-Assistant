@@ -14,7 +14,7 @@ CardiacUDC исключён из текущего эксперимента; ис
 python scripts/data/prepare_mixed_lv.py
 ```
 
-Выход: `./dataset\mixed_lv_400_camus_echonet_v1`.
+Выход: `dataset\mixed_lv_400_camus_echonet_v1`.
 Сборщик не перезаписывает существующую папку. Для новой версии используйте
 `--output`. Обучение принимает только завершённую сборку с complete=true.
 

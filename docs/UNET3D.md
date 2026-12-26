@@ -14,7 +14,7 @@
 & ".\scripts\training\run_unet3d.cmd"
 ```
 
-Параметры: 5 эпох, 5 CPU-потоков, batch 1, окно 5 с шагом 4 (`t−16,t−12,t−8,t−4,t`), вход 256×256, lr `3e-5`. Данные — `./dataset\cardiacudc_hard160_v1`: те же 160 обучающих и 100 проверочных кадров, те же веса разметок, те же native-маски. Условия проверки и ForegroundSegmentationLoss с class-confusion multiplier 2 сохранены. Новые разметки, фон, фотометрические преобразования и изменения валидации не добавляются.
+Параметры: 5 эпох, 5 CPU-потоков, batch 1, окно 5 с шагом 4 (`t−16,t−12,t−8,t−4,t`), вход 256×256, lr `3e-5`. Данные — `dataset\cardiacudc_hard160_v1`: те же 160 обучающих и 100 проверочных кадров, те же веса разметок, те же native-маски. Условия проверки и ForegroundSegmentationLoss с class-confusion multiplier 2 сохранены. Новые разметки, фон, фотометрические преобразования и изменения валидации не добавляются.
 
 ### Начальные веса
 
@@ -36,7 +36,7 @@
 ## Без обучения проверить данные
 
 ```powershell
-python scripts/training/train_unet3d.py --data "./dataset\cardiacudc_hard160_v1" --checkpoint "./dataset\cardiacudc_hard160_v1\starting_point.pt" --sequence-length 5 --frame-stride 4 --threads 2 --check-data --check-samples 2
+python scripts/training/train_unet3d.py --data "dataset\cardiacudc_hard160_v1" --checkpoint "dataset\cardiacudc_hard160_v1\starting_point.pt" --sequence-length 5 --frame-stride 4 --threads 2 --check-data --check-samples 2
 ```
 
 Этот режим не создаёт оптимизатор и не сохраняет обученные веса. `--eval-only` оценивает полный validation без обучения; с `--export-dir` (новая папка) экспортирует comparison PNG/native-маски и metrics.json.
@@ -46,7 +46,7 @@ python scripts/training/train_unet3d.py --data "./dataset\cardiacudc_hard160_v1"
 Новые результаты — `outputs/training/unet3d/<timestamp>`: `best.pt`, `last.pt`, `epoch_005.pt`, `config.json`, `selection.json`, `history.jsonl`. Источник не перезаписывается. В checkpoints сохраняются архитектура, окно, шаг, размер, источник и его hash, ориентация, optimizer/RNG/loader state и точный состав выборки.
 
 ```powershell
-python scripts/training/train_unet3d.py --data "./dataset\cardiacudc_hard160_v1" --resume "FULL_PATH_TO_3D_LAST.pt" --epochs 10 --threads 5
+python scripts/training/train_unet3d.py --data "dataset\cardiacudc_hard160_v1" --resume "FULL_PATH_TO_3D_LAST.pt" --epochs 10 --threads 5
 ```
 
 10 — итоговая эпоха, а не ещё 10. Resume требует 3D checkpoint, прежние параметры/выборку и совместимый соседний `best.pt`; для нового эксперимента используйте `--checkpoint`.

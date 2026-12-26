@@ -123,4 +123,3 @@ This headless regression runner executes the supported review, data and dataset-
 - Clinical validation, EF or volume estimation and automatic cardiac phase detection are outside the verified feature scope.
 - Large sequences, compressed DICOM decoding and Windows GUI behavior need further verification.
 - Obtain the relevant rights and permissions for any data, checkpoints or example assets before redistribution. Code licensing is pending an ownership and contribution review.
-
