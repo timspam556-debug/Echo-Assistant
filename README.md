@@ -10,15 +10,15 @@ A local desktop application that brings PyTorch segmentation, interactive mask c
 
 [Русская документация](README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Feature validation](docs/FEATURES_RU.md) · [Historical integration report](docs/CLOUD_VALIDATION_RU.md)
 
+## Engineering highlights
+
+- **Safe transfer from still images to video.** A spatial ConvLSTM adds a zero-initialized residual at the pretrained U-Net bottleneck, preserving the original single-frame output at initialization. Each window uses only current and past frames. A historical 100-frame ablation found true-history minus repeated-frame Dice of +0.00055 (patient-bootstrap 95% interval −0.00093 to +0.00217); a reliable benefit from true chronology was not established. [Implementation](src/echo_ai/temporal.py) · [Ablation](docs/TEMPORAL_CONTEXT_DIAGNOSTIC.md).
+- **Causal 3D U-Net with 2D weight inflation.** To let temporal information reach high-resolution skip connections, transfer each 2D convolution into the current-frame plane of a 3D kernel and initialize the other planes to zero. Left-only temporal padding and spatial-only pooling retain causality; only last-frame logits are returned. Tests check initial 2D equivalence, future-frame independence and gradients in the new planes; superiority over ConvLSTM is not established. [Implementation](src/echo_ai/unet3d.py) · [Experiment and tests](docs/UNET3D.md).
+- **Targeted class loss and compute-aware data selection.** Scale conditional chamber classification loss without scaling the foreground/background component. Rank training examples by segmentation error and chamber confusion, retaining 120 hard and 40 ordinary examples with sequence/patient caps, preserving validation unchanged. The historical preparation reduced cached context from 3,241 to 1,310 frames; it does not establish an accuracy gain. [Loss](src/echo_ai/losses.py) · [Mining](scripts/data/prepare_hard_temporal.py) · [Experiment](docs/CONVLSTM.md#compact-hard-example-experiment-120--40-training-targets).
+
 ![Generated geometry: input, seeded mask and normalized mask](docs/demo/synthetic-workflow.png)
 
 *Actual output from the synthetic demo below. No patient data, model prediction or clinical claim.*
-
-## Engineering highlights
-
-- **Three segmentation architectures:** frame-based U-Net, ConvLSTM and causal 3D U-Net, with model-specific preprocessing and restoration to source coordinates.
-- **Video-aware review:** batch inference, editable masks, per-frame undo/redo and temporal checks based on area, overlap, centroid displacement and fragmentation.
-- **Failure-aware persistence:** SHA-256 source verification for modern sessions, recovery of completed batch frames, isolation of batch jobs from current manual edits and checked exports.
 
 The repository contains application code, model architectures, training utilities, documentation and tests. It does **not** contain patient recordings or datasets. Three selected inference-only checkpoints are available separately in the [research model release](https://github.com/timspam556-debug/Echo-Assistant/releases/tag/model-weights-v1); see [models/README.md](models/README.md).
 
