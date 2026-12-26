@@ -18,7 +18,7 @@ license""".split())
 DEMO_FILES = {"docs/demo/synthetic-workflow.png", "docs/demo/synthetic-gui-workflow.png"}  # reviewed generated geometry only
 PLAIN = {"readme", ".env.example", "license", "copying", "notice", "dockerfile", "makefile"}
 
-def reason(path, isdir):
+def reason(path, isdir, *, archive=False):
     for p in path.split("/"):
         if (p in {"", ".", ".."} or p.endswith((" ", ".")) or
                 any(c in '\\:<>"|?*' or unicodedata.category(c)[0] == "C" for c in p)
@@ -31,7 +31,9 @@ def reason(path, isdir):
                 or re.search(r"(^|[._-])(credentials?|secrets?|tokens?|(?:private|api)[._-]?key)([._-]|$)", p)):
             return "restricted name"
     name = path.rsplit("/", 1)[-1]
-    if not isdir and path not in DEMO_FILES and name not in PLAIN and (
+    demo_allowed = path in DEMO_FILES or (archive and path.startswith("echo-assistant/")
+                                        and path[len("echo-assistant/"):] in DEMO_FILES)
+    if not isdir and not demo_allowed and name not in PLAIN and (
             "." not in name or name.rsplit(".", 1)[1] not in SAFE):
         return "non-source file"
     return ""
@@ -52,7 +54,7 @@ def ziprows(src):
             bad = typ not in {0, stat.S_IFDIR if d else stat.S_IFREG}
             yield i.orig_filename, d, bad or bool(i.flag_bits & 1 or i.external_attr & 0x400)
 
-def scan(rows, log=print):
+def scan(rows, log=print, *, archive=False):
     files, dirs, seen = set(), set(), set()
     count = errors = 0
     for raw, d, special in rows:
@@ -65,7 +67,7 @@ def scan(rows, log=print):
             log("path too long or deep")
             continue
         parents = {p[:m.start()] for m in re.finditer("/", p)}
-        err = reason(p, d)
+        err = reason(p, d, archive=archive)
         if special or p in seen or parents & files or not d and p in dirs:
             err = "special entry or path collision"
         if err:
@@ -95,7 +97,16 @@ def selftest():
         raise ValueError("scan self-test")
     if scan([("ok.py", False, True)], quiet) != 1:
         raise ValueError("special entry self-test")
-    print(f"self-test OK: {len(bad) + 9} cases")
+    for prefix, expect in [("Echo-Assistant/", 0), ("another/", 1), ("Echo-Assistant/patients/", 1)]:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(prefix + "docs/demo/synthetic-workflow.png", "")
+            z.writestr(prefix + "docs/demo/synthetic-gui-workflow.png", "")
+        if scan(ziprows(buf), quiet, archive=True) != expect:
+            raise ValueError(f"archive demo paths self-test: {prefix}")
+    if scan([("Echo-Assistant/docs/demo/synthetic-workflow.png", False, False)], quiet) != 1:
+        raise ValueError("prefixed demo must not be allowed in Git index")
+    print(f"self-test OK: {len(bad) + 13} cases")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -107,7 +118,7 @@ def main():
     if a.self_test:
         selftest()
         return 0
-    return scan(ziprows(a.zip) if a.zip is not None else gitrows(a.repo))
+    return scan(ziprows(a.zip), archive=True) if a.zip is not None else scan(gitrows(a.repo))
 
 if __name__ == "__main__":
     try:
