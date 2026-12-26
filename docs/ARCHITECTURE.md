@@ -26,4 +26,4 @@ See [feature details](FEATURES_RU.md) and [historical integration report](CLOUD_
 
 ## Scope and reproducibility
 
-Weights and datasets are not bundled. Only trusted compatible checkpoints should be loaded. Windows GUI behavior, real-data performance and clinical validity require separate verification. EF, volume estimation, automatic phase selection and production PACS integration are not part of the verified implementation. No automatic anonymization is provided; do not redistribute patient data or derived artifacts without authorization.
+Weights and datasets are not bundled. Only trusted compatible checkpoints should be loaded. Windows CLI and offscreen startup of both GUI entry points were checked on release source revision `72787e8`; a fresh Windows installation, visible GUI behavior, real-data performance and clinical validity require separate verification. EF, volume estimation, automatic phase selection and production PACS integration are not part of the verified implementation. No automatic anonymization is provided; do not redistribute patient data or derived artifacts without authorization.
