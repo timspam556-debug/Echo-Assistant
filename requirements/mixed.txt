@@ -1,3 +1,2 @@
 -r training.txt
-opencv-python>=4.10
 scikit-image>=0.24

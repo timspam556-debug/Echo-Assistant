@@ -10,10 +10,17 @@ from .measurement import measure_mask, mask_digest, spacing_values
 from .media import distance, display_rgb
 
 
+def _check_source(media):
+    stat = Path(media.path).stat()
+    if [stat.st_size, stat.st_mtime_ns] != list(media.source_signature):
+        raise ValueError('Исходное исследование изменилось; отчёт не создан')
+
+
 def build_report(media, states, spacing=None):
     if not states:
         raise ValueError('Нет сохранённых кадров для отчёта')
     spacing_values(spacing)
+    _check_source(media)
     rows = []
     for index, state in sorted(states.items()):
         mask = state['mask']
@@ -41,6 +48,7 @@ def build_report(media, states, spacing=None):
                          distances=[distance(line, spacing) for line in state.get('lines',[])],
                          markers=state.get('markers',[]),
                          image_png=base64.b64encode(png).decode('ascii')))
+    _check_source(media)
     return dict(schema_version=1, source=str(media.path), spacing_mm=spacing,
                 linear_unit='mm' if spacing else 'px', area_unit='mm²' if spacing else 'px²',
                 status='research_working_results', normalization='working masks, no additional normalization',

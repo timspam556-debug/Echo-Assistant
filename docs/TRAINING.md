@@ -1,11 +1,10 @@
-> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `C:\Users\username\Echo Ai\dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
+> После реорганизации 14.11.2026 команды запуска выполняются из корня проекта. Старые веса и истории запусков перенесены в `dataset\model_archive`. Датированные примеры старых запусков ниже — история, а не доступные новые веса. Скрипты переноса весов требуют явного `--checkpoint`.
 
 # Обучение Echo AI на CAMUS
 
 В PowerShell:
 
 ```powershell
-cd C:\Users\username\Echo-Assistant
 python -m pip install -r requirements/training.txt
 python scripts/training/train.py --check-data
 python scripts/training/train.py --epochs 30 --batch-size 4
@@ -54,7 +53,7 @@ CAMUS: соблюдайте LICENSE_TERMS.md и MANDATORY_CITATION.md из ис�
 
 `python scripts/review/check_model.py --index 12` — начать с указанного кадра (индексация с 0).
 
-`python scripts/review/check_model.py --checkpoint "C:/Users/username/Echo Ai/dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt"`
+`python scripts/review/check_model.py --checkpoint "./dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt"`
 — выбрать конкретные веса. `--split testing` открывает тестовую выборку.
 
 `python scripts/review/check_model.py --no-show --save outputs/training/binary/preview.png` — сохранить картинку.
@@ -71,7 +70,7 @@ python scripts/training/train_cardiacudc.py --checkpoint "ПОЛНЫЙ_ПУТЬ_
 Используются cardiacUDC_reviewed/training.csv (164 кадра) и validation.csv
 (40 кадров), только оценки good. Проверяются хеши файлов и отсутствие
 пересечения ID пациентов. ID основаны на именах файлов Site_G_100.
-Исторические исходные веса (больше не выбираются автоматически): C:/Users/username/Echo Ai/dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt. Переносятся все блоки,
+Исторические исходные веса (больше не выбираются автоматически): ./dataset/model_archive/retired_20261114_005146/runs/20261111_150756_356095/best.pt. Переносятся все блоки,
 кроме последней свёртки. Новый выход имеет 5 каналов (0 — фон, 1–4 — исходные
 номера классов CardiacUDC). Анатомические названия классов ещё не подтверждены.
 CrossEntropyLoss получает целочисленную маску; предсказания выбираются argmax.

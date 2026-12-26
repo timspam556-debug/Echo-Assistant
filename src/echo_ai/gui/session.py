@@ -95,6 +95,10 @@ def _report(report, media):
     start, end = [_integer(v, 'Некорректный диапазон') for v in span]
     if not 0 <= start <= end < media.count:
         raise ValueError('Диапазон выходит за пределы исходного файла')
+    current = _integer(report.get('current_frame', start), 'Некорректный текущий кадр')
+    if not start <= current <= end:
+        raise ValueError('Текущий кадр вне сохранённого диапазона')
+    report['current_frame'] = current
     fps = report.get('playback_fps', 25)
     if isinstance(fps, bool) or not isinstance(fps, Real) or not np.isfinite(fps) or not 1 <= fps <= 120:
         raise ValueError('Некорректная скорость воспроизведения')

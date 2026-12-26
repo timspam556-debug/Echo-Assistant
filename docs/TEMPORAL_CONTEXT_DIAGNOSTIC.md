@@ -14,7 +14,7 @@
 Пример запуска из корня репозитория (указать новый каталог результатов):
 
 ```powershell
-python scripts/review/diagnose_temporal_context.py --data "C:\Users\username\Echo Ai\dataset\cardiacudc_hard160_v1" --checkpoint outputs/training/temporal/20261119_234339_667704/best.pt --output outputs/diagnostics/context_convlstm_NEW --threads 2
+python scripts/review/diagnose_temporal_context.py --data "dataset\cardiacudc_hard160_v1" --checkpoint outputs/training/temporal/20261119_234339_667704/best.pt --output outputs/diagnostics/context_convlstm_NEW --threads 2
 ```
 
 Перед запуском проверяются контрольные суммы файлов и отсутствие пересечений между обучением и проверкой. Если checkpoint содержит список проверочных кадров, он должен точно совпасть. В ConvLSTM повторно используются признаки одинаковых изображений в режиме eval; на первых двух примерах все четыре результата дополнительно сравниваются с обычным forward. Для 3D используется обычный forward каждого варианта.

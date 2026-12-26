@@ -1,28 +1,78 @@
 # Echo Assistant
 
-Исследовательское локальное приложение для просмотра эхокардиографии,
-сегментации, ручной коррекции масок, геометрических измерений и сохранения результатов.
-Клиническая точность и пригодность для диагностики не подтверждены.
+**Computer vision workbench for echocardiography research.**
 
-## Запуск
+A local desktop application that brings PyTorch segmentation, interactive mask correction, temporal review, geometric measurements and report generation into one reproducible human-in-the-loop workflow.
 
-Распакуйте проект в удобную папку. Рекомендуемый Python — 3.12.
-Работа приложения не требует датасета; для сегментации нужны совместимые веса `.pt/.pth`.
+> **Research prototype.** Not a medical device or diagnostic tool. Clinical accuracy and measurement reliability have not been established.
 
-### Windows (PowerShell)
+[Русская документация](README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Feature validation](docs/FEATURES_RU.md) · [Historical integration report](docs/CLOUD_VALIDATION_RU.md)
 
-Из корня распакованного проекта:
+## Engineering highlights
 
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install -r requirements/gui.txt -r scripts/echo_dataset_editor/requirements.txt
-.\.venv\Scripts\python.exe echo_gui.py
+- **Three segmentation architectures:** frame-based U-Net, ConvLSTM and causal 3D U-Net, with model-specific preprocessing and restoration to source coordinates.
+- **Video-aware review:** batch inference, editable masks, per-frame undo/redo and temporal checks based on area, overlap, centroid displacement and fragmentation.
+- **Failure-aware persistence:** SHA-256 source verification for modern sessions, recovery of completed batch frames, isolation of batch jobs from current manual edits and checked exports.
+
+The source-only distribution contains application code, model architectures, training utilities, documentation and tests. It does **not** contain patient recordings, datasets or model weights.
+
+## Try the synthetic demo first
+
+Generate a three-panel preview from four geometric shapes. The demo deliberately introduces a hole and an isolated pixel, then verifies that mask normalization corrects exactly ten pixels without changing the original mask. It uses fictional spacing and no model, weights, patient data, video codec or graphical session.
+
+Start from the repository root with Python 3.12 recommended. With a fresh Python environment for the demo:
+
+```bash
+python -m pip install numpy scipy opencv-python-headless
+PYTHONPATH=src python -B scripts/demo/synthetic_demo.py --out outputs/demo
 ```
 
-Это инструкция для Windows; данная поставка протестирована в Linux, не в Windows.
+On Windows (PowerShell):
 
-### Linux (проверенные основные версии пакетов, CPU)
+```powershell
+python -m pip install numpy scipy opencv-python-headless
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+python -B scripts/demo/synthetic_demo.py --out outputs/demo
+```
+
+Open `outputs/demo/preview.png` to compare synthetic input, a seeded mask and the normalized mask. The output also contains `demo.npz` and `measurements.json`. Omit `--out outputs/demo` to check in memory; existing output directories are never overwritten. The preview is generated locally rather than bundled in the source tree.
+
+## Capabilities
+
+| Component | Implementation |
+| --- | --- |
+| Media viewer | Images, common video formats, NPZ, 2D/3D NIfTI and DICOM (compressed DICOM may require additional decoders). |
+| Inference | U-Net, ConvLSTM and causal 3D U-Net; single-frame and range processing with compatible checkpoints. |
+| Human review | Overlay inspection, mask brush and eraser, per-frame undo/redo and class labels defined by the checkpoint. |
+| Temporal analysis | Area trajectories, changes in overlap and centroid, fragmentation checks, and uncalibrated model confidence visualization. |
+| Persistence | Session manifests, source checksums, mask files and recovery of completed batch frames. |
+| Export | Selected frames to PDF/HTML/JSON, measurements to CSV/JSON, and video overlays to MP4/AVI. |
+
+An additional sequence viewer and dataset editor support research and annotation workflows.
+
+## Architecture
+
+```mermaid
+flowchart TD
+    A["Local image / video / medical file"] --> B["Media reader and preprocessing"]
+    B --> C["PyTorch inference"]
+    C --> D["Segmentation masks"]
+    B --> E["PySide6 workbench"]
+    D --> E
+    E --> F["Manual review and correction"]
+    F --> G["Measurements and temporal quality checks"]
+    F --> H["Session persistence"]
+    G --> I["Reports and video exports"]
+    H --> I
+```
+
+Model architectures and training utilities are separated from the desktop application. Batch processing creates a separate session to avoid replacing manual edits in the current work. Newer sessions verify source identity with SHA-256; legacy sessions retain size/time checks.
+
+## Run the desktop application
+
+Python 3.12 is recommended. Run commands from the repository root in an isolated virtual environment. The full application requires a graphical session for a visible GUI.
+
+### Linux, CPU
 
 ```bash
 python3.12 -m venv .venv
@@ -32,66 +82,81 @@ python -m pip install -r requirements/cloud-tested.txt
 python echo_gui.py
 ```
 
-Для видимого GUI требуется графическая сессия. Для headless-тестов дисплей не нужен.
-Набор cloud-tested.txt фиксирует основные версии, но не является полным lock-файлом.
+The dependency file records the main versions used during historical Linux validation; it is not a complete lockfile.
 
-## Рабочий процесс
+### Windows, CPU (PowerShell)
 
-1. Откройте снимок или видео; для NIfTI укажите ось кадров.
-2. Выберите доверенный checkpoint. Веса не вложены в архив.
-3. Обработайте текущий кадр либо запустите предразметку диапазона через рабочую панель.
-4. Проверьте маску и вручную исправьте её. Undo/redo действуют для текущего кадра.
-5. Проверьте калибровку X/Y; без неё измерения выводятся в пикселях.
-6. Сохраните работу в новую папку; для повторного открытия выберите session.json.
-   Не удаляйте исходник и файлы NPZ сохранённой работы.
-7. Экспортируйте выбранные кадры в PDF/HTML/JSON; отдельная панель измерений поддерживает CSV/JSON.
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+.\.venv\Scripts\python.exe -m pip install -r requirements/gui.txt -r scripts/echo_dataset_editor/requirements.txt
+.\.venv\Scripts\python.exe echo_gui.py
+```
 
-Пакетная обработка создаёт отдельную работу и никогда не заменяет ручные правки
-текущей. Отмена происходит между кадрами. После аварийного завершения можно
-открыть последний сохранённый манифест при наличии завершённых кадров.
-Если исходник перемещён, диалог предложит выбрать его; новые работы проверяют SHA-256.
-Старые работы используют прежнюю проверку размера и времени изменения.
+Windows CLI and offscreen GUI checks were run with an existing environment; a fresh Windows 3.12 installation and visible GUI/codec compatibility remain to be verified.
 
-Поддерживаются проектные U-Net, ConvLSTM и причинная 3D U-Net.
-Номера классов без явной семантики в checkpoint не интерпретируются как анатомические камеры.
-Поддерживаемые форматы: распространённые видео, снимки, NPZ, 2D/3D NIfTI, DICOM
-(декодирование сжатых файлов зависит от плагинов).
-Архивы открываются в отдельной вкладке просмотра последовательностей, а не через batch.
+### Using the workbench
 
-## Анализ видео — дополнительные функции
+1. Open a local image or video (select the frame axis for NIfTI when required).
+2. To run inference, select a trusted compatible `.pt` or `.pth` checkpoint. Model weights and datasets are not supplied.
+3. Segment the current frame or a selected range, then inspect and correct the masks.
+4. Check spatial calibration before interpreting geometric measurements. Without calibration, values are displayed in pixels.
+5. Save a session to a separate directory and preserve its original media and NPZ files.
+6. Reopen the session or export selected results.
 
-- **Измерения → Контроль масок и динамика:** анализ существующих рабочих масок в выбранном
-  диапазоне, график площади класса, поиск скачков площади, разрывов, смещения и фрагментации.
-  Выберите строку и перейдите к кадру; CSV/JSON содержит все результаты.
-  Пороги настраиваемые, не клинические; пропущенные кадры и разные модели не сравниваются.
-- **Отображение → Неуверенность модели:** цветовая карта 1 − confidence исходного
-  предсказания (бинарного или многоклассового). Не является вероятностью ошибки.
-  Карты последних 16 предсказаний хранятся в памяти; сводная энтропия входит в новые сессии.
-- **Файл и настройки → Экспорт видео с масками:** MP4/AVI выбранного диапазона,
-  с прозрачностью текущего наложения и выбранным FPS. Необработанные кадры остаются
-  без наложения. Видео без звука, исходник не изменяется, персональные надписи не удаляются.
+Do not load checkpoints from untrusted sources. Class indices without explicit checkpoint semantics are not automatically interpreted as cardiac chambers.
 
-## Проверки
+## Validation
+
+Software checks on release source revision `72787e8`:
+
+| Suite | Verified result |
+| --- | --- |
+| Research regression | 103/103 tests in 21 files, plus synthetic demo and source-archive checks |
+| Training CPU regressions | 29/29 tests and one synthetic Adam optimization step |
+| Windows independent smoke tests | Both GUI entry points opened offscreen; the 103 + 29 tests and Adam step passed |
+
+The two configured GitHub Actions workflows passed for that revision on Ubuntu. These are software checks using local or synthetic fixtures, **not** medical model accuracy measurements. They do not establish clinical readiness.
+
+Run headless regression from the project root after installing the application dependencies:
 
 ```bash
 python scripts/review/run_regression.py
+python -B scripts/review/check_release_tree.py --self-test
 ```
 
-Запускаются только тесты review, data и редактора датасета. Обучение не запускается.
-Результаты проверки базовой интеграции — в docs/CLOUD_VALIDATION_RU.md;
-дополнительных функций — в docs/FEATURES_RU.md и docs/regression.log.
-Исторический TECHNICAL_HANDOFF_RU.md описывает входную версию, а не статус обновлённой.
+The regression runner does not launch training. For a focused synthetic integration test:
 
-## Структура
+```bash
+python scripts/review/test_cloud_pipeline.py -v
+```
 
-- `echo_gui.py` — основной запуск.
-- `echo_sequence_viewer.py` — запуск просмотра последовательностей.
-- `src/echo_ai/gui` — интерфейс, inference, сессии, пакетная обработка, отчёты.
-- `src/echo_ai` — архитектуры и обработка данных.
-- `scripts/review` — тесты и инструменты просмотра.
-- `scripts/data`, `scripts/training` — сохранённые инструменты исследования; не запускаются GUI.
-- `docs` — документация, включая исторические материалы.
-- `models` — инструкции по размещению весов.
+It creates temporary video and model fixtures, runs all three architectures, edits a mask, restores a session and checks report exports. Temporary outputs are discarded; expect `OK` when compatible video codecs are available.
 
-Отчёты и сессии могут содержать персональные данные исходного исследования.
-Автоматического обезличивания нет. Новые медицинские расчёты не добавлены.
+For a Git checkout, check tracked release paths with `python -B scripts/review/check_release_tree.py --repo .`. The path checker does not inspect file contents; it is not an anonymization, secrets-scanning or licensing tool.
+
+[Research regression workflow](.github/workflows/regression.yml) · [CPU training workflow](.github/workflows/training-cpu.yml)
+
+## Repository layout
+
+| Path | Role |
+| --- | --- |
+| `echo_gui.py` | Main desktop entry point |
+| `echo_sequence_viewer.py` | Sequence viewer entry point |
+| `src/echo_ai/gui/` | Application, inference, media, sessions, measurements and exports |
+| `src/echo_ai/models/` | Model architectures |
+| `scripts/demo/` | Synthetic demo |
+| `scripts/data/` | Dataset preparation |
+| `scripts/training/` | Training and experiments |
+| `scripts/review/` | Diagnostics and regression tests |
+| `scripts/echo_dataset_editor/` | Dataset annotation and review tools |
+| `docs/` | Technical and historical documentation |
+
+## Limitations, data handling and licensing
+
+- Model confidence and temporal quality signals are uncalibrated research heuristics, not probabilities of error or clinical findings.
+- No automatic anonymization is provided. Reports, images, overlays and sessions may contain identifiers from the original study.
+- Clinical validation, EF or volume estimation and automatic cardiac phase detection are outside the verified feature scope.
+- Large sequences, compressed DICOM decoding, fresh Windows installations and visible GUI behavior need separate verification.
+- Obtain the relevant rights and permissions for any data, checkpoints or example assets before redistribution.
+- No open-source license is currently supplied. Code licensing is pending an ownership and contribution review.
