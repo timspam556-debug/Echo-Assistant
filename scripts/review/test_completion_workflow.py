@@ -5,7 +5,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'src'))
@@ -136,6 +137,92 @@ class WorkflowTests(unittest.TestCase):
             export_report(path,report)
             self.assertGreater(path.stat().st_size,100)
         self.assertTrue((self.root/'report.pdf').read_bytes().startswith(b'%PDF'))
+
+
+class EditedResultTests(unittest.TestCase):
+    def media(self):
+        media = Mock()
+        media.path = Path('synthetic.avi')
+        media.source_signature = [17, 100]
+        media.frame.return_value = np.zeros((8, 8, 3), np.uint8)
+        return media
+
+    def state(self):
+        mask = np.zeros((8, 8), np.uint8)
+        mask[2:4, 2:5] = 1
+        return {2: {'edited': True, 'mask': mask}}
+
+    def test_matching_source_exports_the_manual_mask(self):
+        media = self.media()
+        st = SimpleNamespace(st_size=17, st_mtime_ns=100)
+        with patch.object(Path, 'stat', return_value=st):
+            row = build_report(media, self.state())['frames'][0]
+        self.assertTrue(row['edited'])
+        self.assertEqual(row['measurements'][0]['area'], 6)
+
+    def test_changed_source_before_report_refuses_to_read_frames(self):
+        media = self.media()
+        with patch.object(Path, 'stat', return_value=SimpleNamespace(st_size=17, st_mtime_ns=101)):
+            with self.assertRaises(ValueError):
+                build_report(media, self.state())
+        media.frame.assert_not_called()
+
+    def test_changed_source_during_report_refuses_result(self):
+        media = self.media()
+        st = SimpleNamespace(st_size=17, st_mtime_ns=100)
+        def advance(_):
+            st.st_mtime_ns = 101
+            return np.zeros((8, 8, 3), np.uint8)
+        media.frame.side_effect = advance
+        with patch.object(Path, 'stat', return_value=st), self.assertRaises(ValueError):
+            build_report(media, self.state())
+
+    def workbench(self):
+        window = Mock()
+        window.busy = False
+        window.media = SimpleNamespace(path=Path('synthetic.avi'), count=4, fps=25)
+        window.index = 2
+        window.states = {}
+        window.references = {}
+        window.reference_source = None
+        window.reference_class.findData.return_value = 0
+        window.reference_class.currentData.return_value = None
+        window.spacing = None
+        window.events = []
+        window.calibration = 'unknown'
+        window.start.value.return_value, window.end.value.return_value = 0, 3
+        window.fps.value.return_value = 25
+        window.canvas.state = self.state()[2]
+        return window
+
+    def test_export_records_current_edited_frame(self):
+        w = self.workbench()
+        st = SimpleNamespace(st_size=17, st_mtime_ns=100)
+        with patch('echo_ai.gui.window.data_root', return_value=Path('.')), \
+             patch.object(QFileDialog, 'getExistingDirectory', return_value='.'), \
+             patch.object(QMessageBox, 'information'), patch.object(Path, 'stat', return_value=st), \
+             patch('echo_ai.gui.session.save_session') as save:
+            self.assertTrue(Window.export(w))
+        self.assertIs(save.call_args.args[2][2], w.canvas.state)
+        self.assertEqual(save.call_args.args[3].get('current_frame'), 2)
+
+    def test_restore_seeks_saved_frame(self):
+        w = self.workbench()
+        report = dict(source='synthetic.avi', range_inclusive=[0, 3], current_frame=2)
+        with patch('echo_ai.gui.session.load_session', return_value=dict(report=report, states=self.state(), references={})):
+            Window.load_session(w, 'synthetic.json')
+        w.error.assert_not_called()
+        w.seek.assert_called_once_with(2)
+
+    def test_old_session_and_invalid_current_frame(self):
+        from echo_ai.gui.session import _report
+        media = SimpleNamespace(count=4)
+        legacy = dict(schema_version=1, range_inclusive=[1, 3])
+        _report(legacy, media)
+        self.assertEqual(legacy.get('current_frame'), 1)
+        for bad in (0, 4, True, 2.5):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                _report(dict(legacy, current_frame=bad), media)
 
 
 if __name__ == '__main__':

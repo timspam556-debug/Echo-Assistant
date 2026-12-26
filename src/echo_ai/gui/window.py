@@ -660,7 +660,7 @@ class Window(QMainWindow):
             self.start.setValue(start)
             self.end.setValue(end)
             self.fps.setValue(report.get("playback_fps", 25))
-            self.seek(start)
+            self.seek(report['current_frame'])
             self.dirty = False
             self.log("restore_session", session=str(path))
         except Exception as exc:
@@ -1147,6 +1147,7 @@ class Window(QMainWindow):
                 "reference_source": self.reference_source,
                 "reference_class": self.reference_class.currentData(),
                 "range_inclusive": [self.start.value(), self.end.value()],
+                "current_frame": self.index,
                 "source_fps": self.media.fps, "playback_fps": self.fps.value(),
                 "spacing_mm": self.spacing, "calibration": self.calibration,
                 "events": self.events,
